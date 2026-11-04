@@ -93,6 +93,7 @@ export class MapLoader {
       this.usingFallback = true;
       this.isLoaded = true;
       this._loadFuseboxModel(74.5, 1.8, 28);
+      this._loadAndPlaceBloodSplatters(6.36);
       return this.mapGroup;
     }
   }
@@ -180,6 +181,9 @@ export class MapLoader {
 
     // 5. Compute safe player spawn
     this._updatePlayerSpawn(detectedGrassY);
+
+    // 6. Deploy 3D blood splatter model and environmental decals across the abandoned facility
+    this._loadAndPlaceBloodSplatters(detectedGrassY);
   }
 
   _tunePbrMaterial(mat) {
@@ -777,5 +781,325 @@ export class MapLoader {
       beaconLight.position.set(0, 50, -10);
       this.mapGroup.add(beaconLight);
     }
+  }
+
+  /**
+   * Samples true terrain elevation and surface normal at (x, z) to plant decals flush to ground.
+   * @param {number} x
+   * @param {number} z
+   * @param {number} [fallbackY=6.43]
+   * @returns {{ y: number, normal: THREE.Vector3 }}
+   */
+  _sampleGroundHeight(x, z, fallbackY = 6.43) {
+    if (!this.colliders || this.colliders.length === 0) {
+      return { y: fallbackY, normal: new THREE.Vector3(0, 1, 0) };
+    }
+    const raycaster = new THREE.Raycaster(
+      new THREE.Vector3(x, fallbackY + 3.5, z),
+      new THREE.Vector3(0, -1, 0),
+      0.05,
+      12.0
+    );
+    const hits = raycaster.intersectObjects(this.colliders, true);
+    if (hits.length > 0) {
+      const hit = hits[0];
+      const normal = hit.face ? hit.face.normal.clone() : new THREE.Vector3(0, 1, 0);
+      return { y: hit.point.y, normal };
+    }
+    return { y: fallbackY, normal: new THREE.Vector3(0, 1, 0) };
+  }
+
+  /**
+   * Samples true vertical building wall surface by raycasting from outside towards the building.
+   * Returns exact surface contact point and world normal.
+   * @param {THREE.Vector3} from
+   * @param {THREE.Vector3} to
+   * @returns {{ point: THREE.Vector3, normal: THREE.Vector3 } | null}
+   */
+  _sampleWallSurface(from, to) {
+    if (!this.colliders || this.colliders.length === 0) return null;
+    const dir = new THREE.Vector3().subVectors(to, from);
+    const dist = dir.length();
+    dir.normalize();
+    const raycaster = new THREE.Raycaster(from, dir, 0.05, dist);
+    const hits = raycaster.intersectObjects(this.colliders, true);
+    for (const h of hits) {
+      if (h.face) {
+        const wn = h.face.normal.clone().transformDirection(h.object.matrixWorld).normalize();
+        if (Math.abs(wn.y) < 0.35) {
+          return { point: h.point, normal: wn };
+        }
+      }
+    }
+    return null;
+  }
+
+  /**
+   * Loads small_blood_splatter.glb and distributes rotated, scaled blood sites across the facility.
+   * @param {number} groundY
+   */
+  _loadAndPlaceBloodSplatters(groundY = 6.43) {
+    const loader = new GLTFLoader();
+    const candidateUrls = [
+      '/models/small_blood_splatter.glb',
+      '/small_blood_splatter.glb'
+    ];
+
+    const tryLoad = (idx) => {
+      if (idx >= candidateUrls.length) {
+        console.warn('3D blood splatter GLB unavailable; using procedural organic blood decals.');
+        const proceduralGeo = this._createProceduralSplatterGeometry();
+        this._spawnBloodSplatters(proceduralGeo, groundY, false);
+        return;
+      }
+
+      loader.load(
+        candidateUrls[idx],
+        (gltf) => {
+          let sourceMesh = null;
+          gltf.scene.traverse((child) => {
+            if (child.isMesh && !sourceMesh) {
+              sourceMesh = child;
+            }
+          });
+
+          if (sourceMesh && sourceMesh.geometry) {
+            console.log(`Loaded 3D blood splatter model from ${candidateUrls[idx]}`);
+            this._spawnBloodSplatters(sourceMesh.geometry, groundY, true);
+          } else {
+            tryLoad(idx + 1);
+          }
+        },
+        undefined,
+        () => tryLoad(idx + 1)
+      );
+    };
+
+    tryLoad(0);
+  }
+
+  /**
+   * Spawns curated, non-repetitive blood splatter locations with varied rotations,
+   * non-uniform scales, distinct blood material states, satellite droplets, drag marks, and wall smears.
+   * @param {THREE.BufferGeometry} splatterGeometry
+   * @param {number} baseGroundY
+   * @param {boolean} isGltfMesh - True if loaded from small_blood_splatter.glb
+   */
+  _spawnBloodSplatters(splatterGeometry, baseGroundY, isGltfMesh) {
+    const bloodGroup = new THREE.Group();
+    bloodGroup.name = 'HorrorBloodDecorations';
+
+    // 3 distinct blood material ages to ensure zero repetition in appearance
+    // 1. Fresh arterial blood (wet, high specular sheen, arterial red)
+    const freshMat = new THREE.MeshStandardMaterial({
+      color: 0x8e0505,
+      roughness: 0.12,
+      metalness: 0.08,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2.0,
+      polygonOffsetUnits: -2.0,
+      depthWrite: false
+    });
+
+    // 2. Thick coagulated pooling blood (deep wine-burgundy, viscous surface)
+    const darkMat = new THREE.MeshStandardMaterial({
+      color: 0x540202,
+      roughness: 0.20,
+      metalness: 0.05,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2.0,
+      polygonOffsetUnits: -2.0,
+      depthWrite: false
+    });
+
+    // 3. Dried oxidized crusted blood (dark brownish-maroon, matte finish)
+    const driedMat = new THREE.MeshStandardMaterial({
+      color: 0x380505,
+      roughness: 0.48,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -2.0,
+      polygonOffsetUnits: -2.0,
+      depthWrite: false
+    });
+
+    // Curated environmental storytelling positions across the abandoned facility
+    const bloodSites = [
+      // === ZONE 1: South Delivery Courtyard (Near Player Spawn & Ambushed Truck) ===
+      { x: 35.0, z: 65.0, scale: 1.8, style: 'fresh', type: 'pool' },     // Initial trauma point near spawn
+      { x: 30.5, z: 68.2, scale: 2.7, style: 'dark', type: 'drag' },      // Behind delivery truck rear doors (drag mark under chassis)
+      { x: 37.8, z: 71.5, scale: 1.4, style: 'fresh', type: 'splatter' },  // Passenger side of delivery truck
+      { x: 26.0, z: 61.5, scale: 1.2, style: 'dried', type: 'splatter' },  // Near concrete curb / barrier
+      { x: 41.5, z: 57.0, scale: 1.6, style: 'dark', type: 'pool' },      // Courtyard walkway junction
+      { x: 33.0, z: 53.0, scale: 0.9, style: 'fresh', type: 'droplets' },  // Fleeing droplet trail heading north
+
+      // === ZONE 2: Main Gate & Checkpoint Access Road ===
+      { x: 1.0, z: 94.0, scale: 2.5, style: 'dark', type: 'drag' },       // Breached security gate entrance
+      { x: -7.5, z: 97.5, scale: 1.5, style: 'fresh', type: 'splatter' },  // Impact beside security guard barrier
+      { x: 11.5, z: 89.0, scale: 1.7, style: 'dark', type: 'pool' },      // Access road curve
+      { x: -15.0, z: 86.5, scale: 1.1, style: 'dried', type: 'splatter' }, // Roadside gravel verge
+
+      // === ZONE 3: Central Courtyard & High-Voltage Transformer Yard ===
+      { x: 44.5, z: 25.5, scale: 2.2, style: 'dark', type: 'pool' },      // Transformer yard struggle site
+      { x: 38.0, z: 32.5, scale: 1.3, style: 'fresh', type: 'splatter' },  // Beside electrical switchgear
+      { x: 20.0, z: 38.5, scale: 2.0, style: 'dark', type: 'drag' },      // Central courtyard corridor
+      { x: 14.5, z: 46.0, scale: 1.4, style: 'dried', type: 'splatter' },  // Pathway intersection
+      { x: 27.5, z: 18.0, scale: 1.0, style: 'dried', type: 'droplets' },  // Perimeter transformer fence
+
+      // === ZONE 4: Breaker Station & Fusebox Approach ===
+      { x: 74.0, z: 28.0, scale: 2.8, style: 'fresh', type: 'pool' },     // Massive trauma pool right in front of the fusebox!
+      { x: 70.8, z: 33.2, scale: 1.9, style: 'dark', type: 'drag' },      // Drag mark along the approach corridor
+      { x: 67.2, z: 24.5, scale: 1.5, style: 'fresh', type: 'splatter' },  // Corner of breaker station building
+
+      // === ZONE 5: West Exterior Walkway & Cargo Containers ===
+      { x: -35.0, z: 69.5, scale: 2.3, style: 'dark', type: 'drag' },     // Loading dock struggle scene
+      { x: -28.5, z: 63.5, scale: 1.6, style: 'fresh', type: 'splatter' }, // Narrow alley between containers
+      { x: -41.5, z: 55.5, scale: 1.2, style: 'dried', type: 'splatter' }, // Outer western perimeter
+      { x: -21.5, z: 49.5, scale: 1.8, style: 'dark', type: 'pool' },      // Drainage grate curb
+
+      // === ZONE 6: Reactor Core & Cooling Tower Perimeters ===
+      { x: 5.5, z: 5.5, scale: 1.7, style: 'dried', type: 'pool' },       // Containment exterior perimeter
+      { x: -14.0, z: 15.0, scale: 2.6, style: 'dark', type: 'drag' },     // Deep shadows under cooling tower
+      { x: 24.5, z: -8.0, scale: 1.4, style: 'dried', type: 'splatter' }  // Bottom of reactor metal staircase
+    ];
+
+    bloodSites.forEach((site, index) => {
+      const groundInfo = this._sampleGroundHeight(site.x, site.z, baseGroundY);
+      const floorY = groundInfo.y;
+
+      // Select material style
+      const activeMat = site.style === 'fresh' ? freshMat : site.style === 'dark' ? darkMat : driedMat;
+
+      // Create primary 3D splatter mesh instance
+      // Note: The raw geometry from small_blood_splatter.glb already lies flat in the XZ floor plane (thickness Y ~ 0.0039m).
+      // We do NOT apply any X-axis tilt so it stays 100% flush on the floor.
+      const splatterMesh = new THREE.Mesh(splatterGeometry, activeMat);
+      splatterMesh.castShadow = false;
+      splatterMesh.receiveShadow = true;
+
+      // Container group handles distinct rotation and non-uniform scaling per site
+      const splatterGroup = new THREE.Group();
+      splatterGroup.position.set(site.x, floorY + 0.008, site.z);
+
+      // Random 360-degree rotation around Y axis (spins flat on the floor)
+      const yaw = Math.random() * Math.PI * 2;
+      splatterGroup.rotation.y = yaw;
+
+      // Non-uniform organic stretching so each silhouette is unique (some round, some oval, some elongated)
+      const stretchX = site.scale * (0.82 + Math.random() * 0.40);
+      const stretchZ = site.scale * (0.82 + Math.random() * 0.40);
+      splatterGroup.scale.set(stretchX, 1.0, stretchZ);
+
+      splatterGroup.add(splatterMesh);
+      bloodGroup.add(splatterGroup);
+
+      // For struggle sites, place a secondary smaller 3D model splatter stretched along direction instead of any rectangle
+      if (site.type === 'drag') {
+        const trailMesh = new THREE.Mesh(splatterGeometry, activeMat);
+        const trailGroup = new THREE.Group();
+        const trailDist = site.scale * 0.75;
+        const trailX = site.x + Math.sin(yaw) * trailDist;
+        const trailZ = site.z + Math.cos(yaw) * trailDist;
+        const trailGround = this._sampleGroundHeight(trailX, trailZ, floorY);
+
+        trailGroup.position.set(trailX, trailGround.y + 0.009, trailZ);
+        trailGroup.rotation.y = yaw + (Math.random() - 0.5) * 0.5;
+        trailGroup.scale.set(site.scale * 0.65, 1.0, site.scale * 1.35); // Elongated organic splatter
+        trailGroup.add(trailMesh);
+        bloodGroup.add(trailGroup);
+      }
+
+      // Satellite circular splatter droplets radiating outward from impact
+      const dropletCount = site.type === 'pool' ? 6 : 4;
+      for (let d = 0; d < dropletCount; d++) {
+        const dropAngle = Math.random() * Math.PI * 2;
+        const dropDist = 0.35 + Math.random() * (site.scale * 0.75);
+        const dropX = site.x + Math.cos(dropAngle) * dropDist;
+        const dropZ = site.z + Math.sin(dropAngle) * dropDist;
+        const dropGround = this._sampleGroundHeight(dropX, dropZ, floorY);
+
+        const dropRadius = 0.03 + Math.random() * 0.07;
+        const dropGeo = new THREE.CircleGeometry(dropRadius, 7);
+        const dropMesh = new THREE.Mesh(dropGeo, activeMat);
+        dropMesh.rotation.x = -Math.PI / 2;
+        dropMesh.position.set(dropX, dropGround.y + 0.010, dropZ);
+        dropMesh.scale.set(1.0 + Math.random() * 0.5, 1.0, 1.0);
+        bloodGroup.add(dropMesh);
+      }
+    });
+
+    // --- 3D Blood Splatter Models Attached Directly to Building Walls via Raycast Snapping ---
+    const wallProbes = [
+      // Generator Building East Wall (facing central courtyard walkway)
+      { from: new THREE.Vector3(22, 7.8, 60), to: new THREE.Vector3(5, 7.8, 60), scale: 2.0, style: 'fresh' },
+      { from: new THREE.Vector3(22, 8.2, 45), to: new THREE.Vector3(5, 8.2, 45), scale: 1.7, style: 'dark' },
+      { from: new THREE.Vector3(22, 7.6, 30), to: new THREE.Vector3(5, 7.6, 30), scale: 1.5, style: 'dried' },
+
+      // Generator Building South Wall (facing South delivery courtyard)
+      { from: new THREE.Vector3(-2, 7.8, 88), to: new THREE.Vector3(-2, 7.8, 70), scale: 2.2, style: 'fresh' },
+      { from: new THREE.Vector3(4, 8.2, 88), to: new THREE.Vector3(4, 8.2, 70), scale: 1.8, style: 'dark' },
+
+      // HQ / Office Building (West Walkway)
+      { from: new THREE.Vector3(-30, 7.8, 15), to: new THREE.Vector3(-15, 7.8, 15), scale: 2.1, style: 'dark' },
+      { from: new THREE.Vector3(-30, 8.2, -5), to: new THREE.Vector3(-15, 8.2, -5), scale: 1.6, style: 'dried' },
+
+      // Reactor Building Annex South Wall
+      { from: new THREE.Vector3(15, 8.0, 35), to: new THREE.Vector3(15, 8.0, 15), scale: 2.4, style: 'fresh' },
+
+      // Reactor Building Annex East Wall
+      { from: new THREE.Vector3(32, 8.0, 12), to: new THREE.Vector3(20, 8.0, 12), scale: 1.7, style: 'dark' }
+    ];
+
+    wallProbes.forEach((probe) => {
+      const wallHit = this._sampleWallSurface(probe.from, probe.to);
+      if (!wallHit) return; // Only place if an actual physical wall is detected
+
+      const activeMat = probe.style === 'fresh' ? freshMat : probe.style === 'dark' ? darkMat : driedMat;
+      const wallMesh = new THREE.Mesh(splatterGeometry, activeMat);
+      wallMesh.castShadow = false;
+      wallMesh.receiveShadow = true;
+
+      const wallGroup = new THREE.Group();
+      // Offset by only 2 millimeters from the exact physical wall surface so it is seamlessly attached with zero gap
+      wallGroup.position.copy(wallHit.point).addScaledVector(wallHit.normal, 0.002);
+
+      // Orient model normal (+Y in raw geometry) to point directly outwards along the wall surface normal
+      wallGroup.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), wallHit.normal);
+
+      // Random rotation around wall surface normal
+      wallGroup.rotateY(Math.random() * Math.PI * 2);
+
+      // Non-uniform organic scaling
+      const sx = probe.scale * (0.85 + Math.random() * 0.35);
+      const sz = probe.scale * (0.85 + Math.random() * 0.35);
+      wallGroup.scale.set(sx, 1.0, sz);
+
+      wallGroup.add(wallMesh);
+      bloodGroup.add(wallGroup);
+    });
+
+    this.mapGroup.add(bloodGroup);
+  }
+
+  /**
+   * Procedural organic blood splatter geometry fallback if GLB is absent.
+   * @returns {THREE.BufferGeometry}
+   */
+  _createProceduralSplatterGeometry() {
+    const shape = new THREE.Shape();
+    const points = 16;
+    for (let i = 0; i < points; i++) {
+      const angle = (i / points) * Math.PI * 2;
+      const r = 0.35 + Math.sin(i * 3.5) * 0.18 + Math.cos(i * 2.1) * 0.12;
+      const px = Math.cos(angle) * r;
+      const py = Math.sin(angle) * r;
+      if (i === 0) shape.moveTo(px, py);
+      else shape.lineTo(px, py);
+    }
+    shape.closePath();
+    return new THREE.ShapeGeometry(shape);
   }
 }
