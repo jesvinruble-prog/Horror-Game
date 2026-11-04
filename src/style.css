@@ -502,3 +502,373 @@ html, body {
   color: var(--color-phosphor-green);
   font-weight: bold;
 }
+
+/* ============================================================
+   TACTICAL MOBILE & TABLET CONTROLS (NUCLEAR OPACITY HARDWARE)
+   Active exclusively on touch screens & tablets
+   ============================================================ */
+
+#mobile-controls {
+  display: none;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  pointer-events: none;
+  z-index: 35;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+body.touch-device #mobile-controls,
+@media (pointer: coarse) and (hover: none) {
+  #mobile-controls {
+    display: block;
+  }
+}
+
+/* 1. MOVEMENT JOYSTICK ZONE (BOTTOM LEFT) */
+.touch-movement-zone {
+  position: absolute;
+  left: max(22px, env(safe-area-inset-left));
+  bottom: max(22px, env(safe-area-inset-bottom));
+  width: 150px;
+  height: 150px;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.joystick-base {
+  position: relative;
+  width: 130px;
+  height: 130px;
+  border-radius: 50%;
+  background: radial-gradient(circle at center, rgba(16, 23, 33, 0.88) 0%, rgba(9, 13, 18, 0.96) 72%, rgba(25, 34, 48, 0.98) 100%);
+  border: 2px solid rgba(57, 255, 20, 0.45);
+  box-shadow: 
+    0 0 16px rgba(57, 255, 20, 0.18),
+    inset 0 0 18px rgba(0, 0, 0, 0.9),
+    inset 0 0 2px rgba(57, 255, 20, 0.4);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.joystick-base.active {
+  border-color: var(--color-phosphor-green);
+  box-shadow: 
+    0 0 22px rgba(57, 255, 20, 0.35),
+    inset 0 0 18px rgba(0, 0, 0, 0.95),
+    inset 0 0 6px rgba(57, 255, 20, 0.6);
+}
+
+/* Cardinal compass ticks */
+.cardinal-marker {
+  position: absolute;
+  font-size: 8px;
+  font-family: var(--font-terminal);
+  font-weight: bold;
+  letter-spacing: 1px;
+  color: rgba(57, 255, 20, 0.55);
+  pointer-events: none;
+}
+
+.marker-n { top: 4px; left: 50%; transform: translateX(-50%); }
+.marker-s { bottom: 4px; left: 50%; transform: translateX(-50%); }
+.marker-w { left: 4px; top: 50%; transform: translateY(-50%); }
+.marker-e { right: 4px; top: 50%; transform: translateY(-50%); }
+
+/* Hairline reticle crosshairs & range ring */
+.reticle-ring {
+  position: absolute;
+  width: 76px;
+  height: 76px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 176, 0, 0.35);
+  pointer-events: none;
+}
+
+.joystick-crosshair-h {
+  position: absolute;
+  width: 90%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(57, 255, 20, 0.3) 30%, rgba(57, 255, 20, 0.3) 70%, transparent);
+  pointer-events: none;
+}
+
+.joystick-crosshair-v {
+  position: absolute;
+  width: 1px;
+  height: 90%;
+  background: linear-gradient(180deg, transparent, rgba(57, 255, 20, 0.3) 30%, rgba(57, 255, 20, 0.3) 70%, transparent);
+  pointer-events: none;
+}
+
+.inner-radiation-core {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 176, 0, 0.25) 0%, transparent 80%);
+  pointer-events: none;
+}
+
+/* Tactical Thumb Knob (Heavy Alloy Dial) */
+.joystick-thumb {
+  position: absolute;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: 
+    radial-gradient(circle at 35% 35%, #2a3545 0%, #171d26 65%, #0d1117 100%);
+  border: 2px solid rgba(57, 255, 20, 0.65);
+  box-shadow: 
+    0 4px 14px rgba(0, 0, 0, 0.9),
+    inset 0 1px 3px rgba(255, 255, 255, 0.35),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.8),
+    0 0 10px rgba(57, 255, 20, 0.25);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+}
+
+.thumb-knurl {
+  position: absolute;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 176, 0, 0.4);
+  background: repeating-radial-gradient(
+    circle at center,
+    rgba(255, 255, 255, 0.05) 0px,
+    rgba(255, 255, 255, 0.05) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+}
+
+.thumb-pip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-phosphor-green);
+  box-shadow: 0 0 8px var(--color-phosphor-green);
+  z-index: 2;
+}
+
+.joystick-subtext {
+  margin-top: 6px;
+  font-size: 8px;
+  letter-spacing: 1.5px;
+  color: #617188;
+  text-transform: uppercase;
+  pointer-events: none;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9);
+}
+
+/* 2. CAMERA LOOK TRACKPAD (RIGHT SIDE) */
+.touch-look-zone {
+  position: absolute;
+  right: 0;
+  top: 65px;
+  bottom: 0;
+  width: 58%;
+  pointer-events: auto;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.look-watermark {
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: rgba(120, 145, 175, 0.3);
+  text-transform: uppercase;
+  pointer-events: none;
+  transform: translateY(120px);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.look-watermark .sensor-icon {
+  color: var(--color-hazard-amber);
+  opacity: 0.5;
+}
+
+/* Tactical look zone bracket corners */
+.look-zone-bracket {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-color: rgba(57, 255, 20, 0.18);
+  pointer-events: none;
+  transition: border-color 0.2s ease;
+}
+
+.touch-look-zone.tracking .look-zone-bracket {
+  border-color: rgba(57, 255, 20, 0.45);
+}
+
+.look-zone-bracket.top-left {
+  top: 16px;
+  left: 16px;
+  border-top: 1.5px solid;
+  border-left: 1.5px solid;
+}
+
+.look-zone-bracket.top-right {
+  top: 16px;
+  right: 16px;
+  border-top: 1.5px solid;
+  border-right: 1.5px solid;
+}
+
+.look-zone-bracket.bottom-left {
+  bottom: 16px;
+  left: 16px;
+  border-bottom: 1.5px solid;
+  border-left: 1.5px solid;
+}
+
+.look-zone-bracket.bottom-right {
+  bottom: 16px;
+  right: 16px;
+  border-bottom: 1.5px solid;
+  border-right: 1.5px solid;
+}
+
+/* 3. TACTICAL ACTION BUTTONS (BOTTOM RIGHT) */
+.mobile-action-bar {
+  position: absolute;
+  right: max(20px, env(safe-area-inset-right));
+  bottom: max(20px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  pointer-events: auto;
+  z-index: 38;
+}
+
+.touch-btn {
+  width: 56px;
+  height: 56px;
+  background: rgba(12, 17, 24, 0.92);
+  border: 1px solid #2e3a4d;
+  border-radius: 4px;
+  box-shadow: 
+    0 4px 16px rgba(0, 0, 0, 0.8),
+    inset 0 1px 1px rgba(255, 255, 255, 0.15),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  outline: none;
+  touch-action: none;
+  position: relative;
+  transition: transform 0.1s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.touch-btn:active,
+.touch-btn.btn-active {
+  transform: scale(0.94);
+  background: rgba(22, 30, 42, 0.96);
+  border-color: var(--color-phosphor-green);
+  box-shadow: 
+    0 2px 8px rgba(0, 0, 0, 0.9),
+    0 0 12px rgba(57, 255, 20, 0.3),
+    inset 0 0 8px rgba(0, 0, 0, 0.8);
+}
+
+.touch-btn-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+  width: 100%;
+  height: 100%;
+}
+
+.touch-btn-icon {
+  font-size: 16px;
+  line-height: 1;
+}
+
+.touch-btn-title {
+  font-family: var(--font-terminal);
+  font-size: 8px;
+  font-weight: bold;
+  letter-spacing: 1px;
+  color: #a8b6ca;
+  text-transform: uppercase;
+}
+
+/* Tactical corner LED indicators on buttons */
+.touch-led {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #1a222e;
+  border: 1px solid #364459;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.touch-led.active {
+  background: var(--color-phosphor-green);
+  border-color: #fff;
+  box-shadow: 0 0 8px var(--color-phosphor-green);
+}
+
+.touch-led-sprint.active {
+  background: var(--color-hazard-amber);
+  border-color: #ffe082;
+  box-shadow: 0 0 8px var(--color-hazard-amber);
+}
+
+.touch-btn-lamp.lamp-on {
+  border-color: var(--color-hazard-amber);
+  box-shadow: 0 0 14px rgba(255, 176, 0, 0.35);
+}
+
+/* Touch device HUD positioning adjustments */
+body.touch-device #hud {
+  padding: max(16px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+}
+
+body.touch-device .stamina-container {
+  margin-bottom: 160px;
+  width: 180px;
+}
+
+body.touch-device .geiger-container {
+  margin-bottom: 270px;
+  width: 190px;
+}
+
+@media (max-width: 640px) {
+  body.touch-device .geiger-container {
+    width: 160px;
+    margin-bottom: 260px;
+  }
+  body.touch-device .stamina-container {
+    width: 150px;
+    margin-bottom: 160px;
+  }
+}
+

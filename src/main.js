@@ -10,6 +10,7 @@ import { AudioManager } from './AudioManager.js';
 import { MapLoader } from './MapLoader.js';
 import { PlayerController } from './PlayerController.js';
 import { Flashlight } from './Flashlight.js';
+import { MobileControls } from './MobileControls.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -145,6 +146,10 @@ class NuclearOpacityGame {
 
     // 4. Flashlight attached to camera
     this.flashlight = new Flashlight(this.camera, this.audioManager);
+
+    // 5. Mobile & Tablet tactical virtual controls (Touch devices only)
+    this.mobileControls = new MobileControls(this);
+    this.isTouchDevice = this.mobileControls.isTouch;
   }
 
   _initEventListeners() {
@@ -155,18 +160,24 @@ class NuclearOpacityGame {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // Blocker Click-to-Play
+    // Blocker Click/Tap-to-Play
     if (this.blocker) {
-      this.blocker.addEventListener('click', () => {
+      const handleStart = (e) => {
+        if (e && e.type === 'touchstart') e.preventDefault();
         this.audioManager.unlock();
-        this.playerController.lock();
+        if (!this.isTouchDevice) {
+          this.playerController.lock();
+        }
         this.blocker.style.display = 'none';
-      });
+      };
+
+      this.blocker.addEventListener('click', handleStart);
+      this.blocker.addEventListener('touchstart', handleStart, { passive: false });
     }
 
-    // PointerLock state synchronization
+    // PointerLock state synchronization (Desktop only)
     document.addEventListener('pointerlockchange', () => {
-      if (document.pointerLockElement !== document.body) {
+      if (!this.isTouchDevice && document.pointerLockElement !== document.body) {
         if (this.blocker) this.blocker.style.display = 'flex';
       }
     });
@@ -176,6 +187,7 @@ class NuclearOpacityGame {
     document.getElementById('btn-freecam')?.addEventListener('click', () => this.toggleFreeCam());
     document.getElementById('btn-spawn')?.addEventListener('click', () => this.cycleSpawnPoint());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.restartGame());
+    document.getElementById('btn-mobile-touch')?.addEventListener('click', () => this.toggleMobileControls());
 
     // Global Key Shortcuts
     window.addEventListener('keydown', (e) => {
@@ -192,8 +204,29 @@ class NuclearOpacityGame {
         case 'KeyP':
           this.cycleSpawnPoint();
           break;
+        case 'KeyM':
+          this.toggleMobileControls();
+          break;
       }
     });
+  }
+
+  toggleMobileControls() {
+    if (!this.mobileControls) return;
+    if (!this.mobileControls.container) {
+      this.mobileControls.forceEnabled = true;
+      this.mobileControls.init();
+      this.isTouchDevice = true;
+    } else {
+      const isHidden = this.mobileControls.container.style.display === 'none';
+      this.mobileControls.container.style.display = isHidden ? 'block' : 'none';
+      this.isTouchDevice = isHidden;
+      document.body.classList.toggle('touch-device', isHidden);
+    }
+    const btn = document.getElementById('btn-mobile-touch');
+    if (btn) {
+      btn.innerHTML = `MOBILE JOYSTICK <span class="key">[M]: ${this.isTouchDevice ? 'ACTIVE' : 'OFF'}</span>`;
+    }
   }
 
   cycleSpawnPoint() {
@@ -311,13 +344,18 @@ class NuclearOpacityGame {
         this.playerController.keys.sprint && !this.playerController.isExhausted
       );
 
-      // 3. Blinking red sector alarm beacon
+      // 3. Update Mobile Controls
+      if (this.mobileControls) {
+        this.mobileControls.update();
+      }
+
+      // 4. Blinking red sector alarm beacon
       if (this.mapLoader.reactorBeacon) {
         const beaconPulse = Math.sin(this.clock.getElapsedTime() * 4.0);
         this.mapLoader.reactorBeacon.material.emissiveIntensity = beaconPulse > 0 ? 2.5 : 0.2;
       }
 
-      // 4. Update HUD UI
+      // 5. Update HUD UI
       this._updateHUD(50.0);
 
       // 5. Render Scene

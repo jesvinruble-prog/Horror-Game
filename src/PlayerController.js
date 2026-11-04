@@ -63,6 +63,9 @@ export class PlayerController {
     this.floorRaycaster = new THREE.Raycaster();
     this.floorRaycaster.ray.direction.set(0, -1, 0);
 
+    // Virtual touch joystick vector
+    this.touchMoveVector = new THREE.Vector2(0, 0);
+
     // Temp vectors for math without GC allocations
     this._moveDirection = new THREE.Vector3();
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
@@ -166,6 +169,25 @@ export class PlayerController {
   }
 
   /**
+   * Smooth touch look control for mobile & tablet screens.
+   * @param {number} deltaX - Horizontal touch swipe distance
+   * @param {number} deltaY - Vertical touch swipe distance
+   */
+  applyTouchLook(deltaX, deltaY) {
+    if (this.isFrozen) return;
+
+    const touchSensitivity = 0.0038;
+    this.yaw -= deltaX * touchSensitivity;
+    this.pitch -= deltaY * touchSensitivity;
+
+    // Clamp vertical look between -85° and +85°
+    const maxPitch = Math.PI / 2 - 0.05;
+    this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
+
+    this._updateCameraRotation();
+  }
+
+  /**
    * Request Pointer Lock on container element.
    */
   lock() {
@@ -246,6 +268,12 @@ export class PlayerController {
     if (this.keys.backward) this._moveDirection.z += 1;
     if (this.keys.left) this._moveDirection.x -= 1;
     if (this.keys.right) this._moveDirection.x += 1;
+
+    // Mobile / Tablet virtual joystick input
+    if (this.touchMoveVector && (Math.abs(this.touchMoveVector.x) > 0.001 || Math.abs(this.touchMoveVector.y) > 0.001)) {
+      this._moveDirection.x += this.touchMoveVector.x;
+      this._moveDirection.z += this.touchMoveVector.y;
+    }
 
     this.isMoving = this._moveDirection.lengthSq() > 0.0001;
 
