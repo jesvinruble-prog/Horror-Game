@@ -52,12 +52,12 @@ class NuclearOpacityGame {
       }
     })();
 
-    // Scene setup
+    // Scene setup with atmospheric deep night sky
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x020204);
+    this.scene.background = new THREE.Color(0x0c121c);
 
-    // Thick atmospheric fog limiting vision to ~20 meters
-    this.scene.fog = new THREE.FogExp2(0x020204, 0.038);
+    // Atmospheric night fog providing depth without pitch-black harsh cutoff
+    this.scene.fog = new THREE.FogExp2(0x0c121c, 0.018);
 
     // Camera setup
     this.camera = new THREE.PerspectiveCamera(
@@ -79,7 +79,7 @@ class NuclearOpacityGame {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.20;
 
     // Modern color management
     if ('outputColorSpace' in this.renderer) {
@@ -95,13 +95,31 @@ class NuclearOpacityGame {
       // Fallback if RoomEnvironment is not available
     }
 
-    // Ultra-dim emergency ambient lighting (grim industrial baseline)
-    this.ambientLight = new THREE.AmbientLight(0x111122, 0.06);
+    // Baseline ambient night illumination (soft facility security & overcast moonlight)
+    this.ambientLight = new THREE.AmbientLight(0x4a5b74, 0.48);
     this.scene.add(this.ambientLight);
 
-    // Hemispherical subtle fill (cold industrial sky, muddy earth)
-    this.hemiLight = new THREE.HemisphereLight(0x18202c, 0x080a0e, 0.08);
+    // Hemispherical natural sky-to-ground fill (cool night sky, soft mossy ground bounce)
+    this.hemiLight = new THREE.HemisphereLight(0x647c9d, 0x2e3d32, 0.42);
     this.scene.add(this.hemiLight);
+
+    // Directional moonlight for authentic outdoor depth and soft shadows
+    this.moonLight = new THREE.DirectionalLight(0xa8bfe0, 0.55);
+    this.moonLight.position.set(40, 80, 50);
+    this.moonLight.castShadow = !this.isSoftwareGl;
+    if (this.moonLight.castShadow) {
+      this.moonLight.shadow.mapSize.width = 1024;
+      this.moonLight.shadow.mapSize.height = 1024;
+      this.moonLight.shadow.camera.near = 10;
+      this.moonLight.shadow.camera.far = 220;
+      const d = 110;
+      this.moonLight.shadow.camera.left = -d;
+      this.moonLight.shadow.camera.right = d;
+      this.moonLight.shadow.camera.top = d;
+      this.moonLight.shadow.camera.bottom = -d;
+      this.moonLight.shadow.bias = -0.0008;
+    }
+    this.scene.add(this.moonLight);
   }
 
   _initSystems() {
@@ -156,6 +174,7 @@ class NuclearOpacityGame {
     // Debug Menu Buttons
     document.getElementById('btn-blackout')?.addEventListener('click', () => this.toggleBlackout());
     document.getElementById('btn-freecam')?.addEventListener('click', () => this.toggleFreeCam());
+    document.getElementById('btn-spawn')?.addEventListener('click', () => this.cycleSpawnPoint());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.restartGame());
 
     // Global Key Shortcuts
@@ -170,8 +189,25 @@ class NuclearOpacityGame {
         case 'KeyT':
           this.toggleFreeCam();
           break;
+        case 'KeyP':
+          this.cycleSpawnPoint();
+          break;
       }
     });
+  }
+
+  cycleSpawnPoint() {
+    if (!this.playerController) return;
+    const spawnName = this.playerController.cycleSpawnPoint();
+    console.log(`Spawn point set to: ${spawnName}`);
+    const badge = document.querySelector('.sector-name');
+    if (badge) {
+      const original = badge.textContent;
+      badge.textContent = `OUTDOOR: ${spawnName.toUpperCase()}`;
+      setTimeout(() => {
+        if (badge) badge.textContent = original;
+      }, 3500);
+    }
   }
 
   toggleDebugMenu() {

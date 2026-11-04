@@ -387,21 +387,44 @@ export class PlayerController {
 
   /**
    * Resets player position to spawn.
+   * @param {THREE.Vector3} [customPos]
+   * @param {number} [customYaw]
    */
-  resetToSpawn() {
-    this.position.copy(this.mapLoader.playerSpawn);
+  resetToSpawn(customPos = null, customYaw = null) {
+    if (customPos) {
+      this.position.copy(customPos);
+    } else {
+      this.position.copy(this.mapLoader.playerSpawn);
+    }
     this.camera.position.set(
       this.position.x,
       this.position.y + this.STANDING_HEIGHT,
       this.position.z
     );
     this.pitch = 0;
-    this.yaw = Math.PI * 0.9; // Face towards reactor
+    // Default yaw: face North towards the nuclear complex, reactor dome & cooling towers
+    this.yaw = customYaw !== null ? customYaw : -0.1;
     this._updateCameraRotation();
     this.stamina = 100;
     this.isExhausted = false;
     this.isCrouched = false;
     this.targetEyeHeight = this.STANDING_HEIGHT;
     this.currentEyeHeight = this.STANDING_HEIGHT;
+  }
+
+  /**
+   * Cycles to the next open outdoor facility spawn point.
+   * @returns {string} Spawn name
+   */
+  cycleSpawnPoint() {
+    if (this.mapLoader && typeof this.mapLoader.getNextOutdoorSpawn === 'function') {
+      const nextSpawn = this.mapLoader.getNextOutdoorSpawn();
+      if (nextSpawn) {
+        this.resetToSpawn(nextSpawn.pos, nextSpawn.yaw);
+        return nextSpawn.name;
+      }
+    }
+    this.resetToSpawn();
+    return 'Default Outdoor Spawn';
   }
 }

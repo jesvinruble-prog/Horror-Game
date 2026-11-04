@@ -18,9 +18,18 @@ export class MapLoader {
     this.isLoaded = false;
     this.usingFallback = false;
 
-    // Defined spawn coordinates
-    this.playerSpawn = new THREE.Vector3(75, 1.7, 15);   // Area 5 Loading Bay
-    this.monsterSpawn = new THREE.Vector3(0, 0, -10);    // Area 4 Reactor Core
+    // Defined spawn coordinates: Guaranteed open outdoor courtyard outside building interiors
+    this.playerSpawn = new THREE.Vector3(35, 6.46, 65);   // South Delivery Courtyard
+    this.monsterSpawn = new THREE.Vector3(0, 6.46, -10);  // Area 4 Reactor Core
+
+    // Multiple outdoor spawn vantage points outside all structures
+    this.outdoorSpawns = [
+      { name: 'South Delivery Courtyard', pos: new THREE.Vector3(35, 6.46, 65), yaw: -0.1 },
+      { name: 'Main Gate Access Road', pos: new THREE.Vector3(0, 6.46, 95), yaw: 0.0 },
+      { name: 'East Transformer Perimeter', pos: new THREE.Vector3(45, 6.46, 25), yaw: -Math.PI / 4 },
+      { name: 'West Exterior Walkway', pos: new THREE.Vector3(-35, 6.46, 70), yaw: 0.1 }
+    ];
+    this.currentSpawnIndex = 0;
 
     // Interactive fusebox reference
     this.fuseboxMesh = null;
@@ -118,8 +127,7 @@ export class MapLoader {
     // Force world matrix calculation so bounding boxes are accurate
     model.updateMatrixWorld(true);
 
-    // PBR traversal, double-sided materials, and structure analysis
-    const structuralMeshes = [];
+    // PBR traversal, double-sided materials, and ground analysis
     let detectedGrassY = 2.0;
 
     model.traverse((child) => {
@@ -138,181 +146,201 @@ export class MapLoader {
 
         const nameLower = (child.name || '').toLowerCase();
         const isGround = nameLower.includes('grass') || nameLower.includes('earth') || nameLower.includes('sol') || nameLower.includes('ground');
-        const childBox = new THREE.Box3().setFromObject(child);
-
         if (isGround) {
+          const childBox = new THREE.Box3().setFromObject(child);
           if (childBox.max.y > detectedGrassY) {
             detectedGrassY = childBox.max.y;
           }
-        } else {
-          structuralMeshes.push({ mesh: child, box: childBox, name: child.name });
         }
       }
     });
 
     this.mapGroup.add(model);
 
-    // 2. SEAL ALL GAPS UNDER BUILDINGS & OBJECTS (FOUNDATION SKIRTS)
-    this._sealGapsUnderStructures(structuralMeshes, detectedGrassY);
+    // 2. Invisible sub-bedrock safety floor (prevents void drops without rendering any visible black geometry)
+    const safetyFloorGeo = new THREE.PlaneGeometry(500, 500);
+    const safetyFloorMat = new THREE.MeshBasicMaterial({ visible: false });
+    const safetyFloor = new THREE.Mesh(safetyFloorGeo, safetyFloorMat);
+    safetyFloor.rotation.x = -Math.PI / 2;
+    safetyFloor.position.y = -2.0;
+    this.mapGroup.add(safetyFloor);
+    this.colliders.push(safetyFloor);
 
-    // 3. CONTINUOUS MULTI-LAYER FACILITY GROUND DECK (ELIMINATES ALL VOIDS)
-    this._buildSeamlessFacilityGround(detectedGrassY);
-
-    // 4. PERIMETER SECURITY CONTAINMENT WALLS
+    // 3. PERIMETER SECURITY CONTAINMENT WALLS
     const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x242a33,
-      roughness: 0.88,
-      metalness: 0.25,
+      color: 0x485260,
+      roughness: 0.85,
+      metalness: 0.2,
       side: THREE.DoubleSide
     });
     this._createPerimeterWalls(wallMat, wallMat);
 
-    // 5. Atmospheric lighting & beacons
+    // 4. Atmospheric lighting & beacons
     this._addAtmosphericProps();
 
-    // 6. Compute safe player spawn
+    // 5. Compute safe player spawn
     this._updatePlayerSpawn(detectedGrassY);
   }
 
-  /**
-   * Generates seamless foundation plinths and grounding skirts under every building and obstacle
-   * so that no gap, slit, or pitch-black void can ever be seen beneath structures.
-   */
-  _sealGapsUnderStructures(structuralMeshes, groundY) {
-    const skirtGroup = new THREE.Group();
-    skirtGroup.name = 'FoundationSkirts';
-
-    const concreteMat = new THREE.MeshStandardMaterial({
-      color: 0x1b2027,
-      roughness: 0.96,
-      metalness: 0.1,
-      side: THREE.DoubleSide
-    });
-
-    const propBaseMat = new THREE.MeshStandardMaterial({
-      color: 0x222720,
-      roughness: 0.98,
-      metalness: 0.05,
-      side: THREE.DoubleSide
-    });
-
-    for (const item of structuralMeshes) {
-      const box = item.box;
-      const w = box.max.x - box.min.x;
-      const d = box.max.z - box.min.z;
-      const h = box.max.y - box.min.y;
-
-      // Buildings, reactor modules, cooling towers, sheds, power halls
-      if (h >= 1.2 && Math.max(w, d) >= 0.9) {
-        // Skirt extends from slightly inside building base down to deep bedrock (y = -4.0)
-        const topY = box.min.y + 0.45;
-        const bottomY = -4.0;
-        const skirtH = topY - bottomY;
-
-        if (skirtH > 0.1) {
-          // Footprint with a tight 0.12m outer concrete curb
-          const skirtGeo = new THREE.BoxGeometry(w + 0.24, skirtH, d + 0.24);
-          const skirtMesh = new THREE.Mesh(skirtGeo, concreteMat);
-          skirtMesh.position.set(
-            (box.min.x + box.max.x) / 2,
-            bottomY + skirtH / 2,
-            (box.min.z + box.max.z) / 2
-          );
-          skirtMesh.receiveShadow = true;
-          skirtMesh.castShadow = true;
-          skirtGroup.add(skirtMesh);
-          this.colliders.push(skirtMesh);
-        }
-      }
-      // Tree trunks, lamp posts, pipes, crates, exterior equipment
-      else if (h >= 0.7 && Math.max(w, d) <= 5.0 && box.min.y >= 0.1) {
-        const topY = box.min.y + 0.25;
-        const bottomY = -2.0;
-        const collarH = topY - bottomY;
-
-        if (collarH > 0.1) {
-          const radius = Math.max(0.35, Math.min(w, d) * 0.6);
-          const collarGeo = new THREE.CylinderGeometry(radius, radius * 1.15, collarH, 8);
-          const collarMesh = new THREE.Mesh(collarGeo, propBaseMat);
-          collarMesh.position.set(
-            (box.min.x + box.max.x) / 2,
-            bottomY + collarH / 2,
-            (box.min.z + box.max.z) / 2
-          );
-          collarMesh.receiveShadow = true;
-          skirtGroup.add(collarMesh);
-          this.colliders.push(collarMesh);
-        }
-      }
-    }
-
-    this.mapGroup.add(skirtGroup);
-  }
-
-  /**
-   * Multi-layer ground system covering the entire facility footprint (280x280)
-   * flush with the facility terrain deck to completely eliminate edge voids and drop-offs.
-   */
-  _buildSeamlessFacilityGround(groundY) {
-    const groundGroup = new THREE.Group();
-    groundGroup.name = 'SeamlessGroundDeck';
-
-    // 1. Primary Full-Facility Tarmac/Asphalt Ground Deck (280 x 280)
-    // Top surface sits flush with groundY (approx y = 2.05 to 2.3)
-    const deckH = 5.0;
-    const deckGeo = new THREE.BoxGeometry(280, deckH, 280);
-    const asphaltMat = new THREE.MeshStandardMaterial({
-      color: 0x1d2228,
-      roughness: 0.95,
-      metalness: 0.12,
-      side: THREE.DoubleSide
-    });
-    const mainDeck = new THREE.Mesh(deckGeo, asphaltMat);
-    mainDeck.position.set(0, groundY - (deckH / 2) + 0.02, 0);
-    mainDeck.receiveShadow = true;
-    groundGroup.add(mainDeck);
-    this.colliders.push(mainDeck);
-
-    // 2. Wide Facility Grass Extension Verge
-    // Seamlessly matches the facility grassy courtyard so green regions blend smoothly
-    const grassApronGeo = new THREE.PlaneGeometry(274, 274);
-    const grassMat = new THREE.MeshStandardMaterial({
-      color: 0x3d543e,
-      roughness: 0.92,
-      metalness: 0.05,
-      side: THREE.DoubleSide
-    });
-    const grassApron = new THREE.Mesh(grassApronGeo, grassMat);
-    grassApron.rotation.x = -Math.PI / 2;
-    grassApron.position.set(0, groundY - 0.02, 0);
-    grassApron.receiveShadow = true;
-    groundGroup.add(grassApron);
-
-    // 3. Deep Bedrock Sub-Base (Prevents any void leak if camera passes terrain)
-    const bedrockGeo = new THREE.BoxGeometry(300, 8, 300);
-    const bedrockMat = new THREE.MeshStandardMaterial({
-      color: 0x0c0e12,
-      roughness: 0.98,
-      metalness: 0.05,
-      side: THREE.DoubleSide
-    });
-    const bedrock = new THREE.Mesh(bedrockGeo, bedrockMat);
-    bedrock.position.set(0, -6, 0);
-    bedrock.receiveShadow = true;
-    groundGroup.add(bedrock);
-    this.colliders.push(bedrock);
-
-    this.mapGroup.add(groundGroup);
-  }
-
   _tunePbrMaterial(mat) {
-    if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
-      mat.roughness = 0.85;
-      mat.metalness = 0.25;
-      mat.envMapIntensity = 0.4;
-    }
-    // Set double-sided on all materials to eliminate backface-culled see-through walls
+    if (!mat) return;
+
+    // Double-sided to eliminate backface-culled see-through faces
     mat.side = THREE.DoubleSide;
+
+    // Enable environment reflections and specular response
+    if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
+      mat.envMapIntensity = 1.0;
+    }
+
+    // Preserve texture map colors if present
+    if (mat.map) {
+      mat.map.colorSpace = THREE.SRGBColorSpace;
+      if (mat.color) {
+        mat.color.setRGB(1.0, 1.0, 1.0);
+      }
+      return;
+    }
+
+    // Material-specific vivid color mapping based on GLTF material names
+    const nameLower = (mat.name || '').toLowerCase();
+
+    // 1. Foliage & Trees: Vibrant pine needles and deciduous leaves
+    if (nameLower.includes('green') || nameLower.includes('leaf') || nameLower.includes('foliage') || nameLower.includes('arbre')) {
+      mat.color.setRGB(0.12, 0.46, 0.16);
+      mat.roughness = 0.72;
+      mat.metalness = 0.0;
+      return;
+    }
+
+    // 2. Tree Trunks & Timber: Warm natural wood bark
+    if (nameLower.includes('brown') || nameLower.includes('wood') || nameLower.includes('tronc') || nameLower.includes('bark')) {
+      mat.color.setRGB(0.36, 0.20, 0.10);
+      mat.roughness = 0.85;
+      mat.metalness = 0.0;
+      return;
+    }
+
+    // 3. Grass: Lush vibrant green lawn / courtyard grass
+    if (nameLower.includes('grass') || nameLower.includes('herbe') || nameLower.includes('pelouse')) {
+      mat.color.setRGB(0.18, 0.54, 0.16);
+      mat.roughness = 0.80;
+      mat.metalness = 0.0;
+      return;
+    }
+
+    // 4. Earth / Dirt / Soil: Rich dark loam
+    if (nameLower.includes('earth') || nameLower.includes('dirt') || nameLower.includes('soil') || nameLower.includes('terre')) {
+      mat.color.setRGB(0.24, 0.15, 0.09);
+      mat.roughness = 0.88;
+      mat.metalness = 0.0;
+      return;
+    }
+
+    // 5. Sand & Gravel paths: Warm golden earth
+    if (nameLower.includes('sand') || nameLower.includes('sable') || nameLower.includes('gravel')) {
+      mat.color.setRGB(0.70, 0.63, 0.44);
+      mat.roughness = 0.82;
+      mat.metalness = 0.0;
+      return;
+    }
+
+    // 6. Windows: Translucent cyan reflective facility glass
+    if (nameLower.includes('window') || nameLower.includes('glass') || nameLower.includes('vitre')) {
+      mat.color.setRGB(0.35, 0.75, 0.86);
+      mat.roughness = 0.15;
+      mat.metalness = 0.10;
+      return;
+    }
+
+    // 7. Caution Yellow: High-contrast safety yellow (cranes, railings, barrels)
+    if (nameLower.includes('yellow') || nameLower.includes('jaune') || nameLower.includes('hazard')) {
+      mat.color.setRGB(0.95, 0.76, 0.12);
+      mat.roughness = 0.60;
+      mat.metalness = 0.05;
+      return;
+    }
+
+    // 8. Industrial Blue: Clean vibrant cobalt
+    if (nameLower.includes('blue') || nameLower.includes('bleu')) {
+      mat.color.setRGB(0.10, 0.42, 0.88);
+      mat.roughness = 0.65;
+      mat.metalness = 0.05;
+      return;
+    }
+
+    // 9. Alert Red & Reactor accents
+    if (nameLower.includes('dark_red') || nameLower.includes('dark red')) {
+      mat.color.setRGB(0.60, 0.15, 0.13);
+      mat.roughness = 0.65;
+      mat.metalness = 0.05;
+      return;
+    }
+    if (nameLower.includes('red') || nameLower.includes('rouge') || nameLower === 'material') {
+      mat.color.setRGB(0.85, 0.10, 0.08);
+      mat.roughness = 0.55;
+      mat.metalness = 0.05;
+      return;
+    }
+
+    // 10. Emissive Lights / Headlights / Beacons
+    if (nameLower.includes('missif') || nameLower.includes('phare') || nameLower.includes('lamp') || nameLower.includes('light')) {
+      mat.color.setRGB(1.0, 0.95, 0.85);
+      if (mat.emissive) {
+        mat.emissive.setRGB(0.95, 0.80, 0.40);
+        mat.emissiveIntensity = 1.4;
+      }
+      return;
+    }
+
+    // 11. Concrete: Realistic weathered pavement grey
+    if (nameLower.includes('concrete') || nameLower.includes('beton')) {
+      mat.color.setRGB(0.52, 0.54, 0.56);
+      mat.roughness = 0.82;
+      mat.metalness = 0.05;
+      return;
+    }
+
+    // 12. Metallic: Structural steel, silos, aluminum vents
+    if (nameLower.includes('metallic') || nameLower.includes('metal') || nameLower.includes('acier')) {
+      mat.color.setRGB(0.78, 0.80, 0.84);
+      mat.roughness = 0.45;
+      mat.metalness = 0.70;
+      return;
+    }
+
+    // 13. Security wire mesh / chain link
+    if (nameLower.includes('wire') || nameLower.includes('mesh') || nameLower.includes('grillage')) {
+      mat.color.setRGB(0.38, 0.40, 0.42);
+      mat.roughness = 0.65;
+      mat.metalness = 0.45;
+      return;
+    }
+
+    // 14. Barriers / Railings
+    if (nameLower.includes('barri') || nameLower.includes('fence')) {
+      mat.color.setRGB(0.82, 0.82, 0.82);
+      mat.roughness = 0.55;
+      mat.metalness = 0.30;
+      return;
+    }
+
+    // 15. Black / Tires / Cables: Soft charcoal tone with visible 3D shape, avoiding flat black voids without desaturating colors
+    if (nameLower.includes('black') || nameLower.includes('noir') || nameLower.includes('cable') || nameLower.includes('pneu')) {
+      mat.color.setRGB(0.12, 0.13, 0.15);
+      mat.roughness = 0.75;
+      mat.metalness = 0.15;
+      return;
+    }
+
+    // 16. Fallback: If material already has a color, ensure it is not pitch black while strictly preserving its natural saturation and hue
+    if (mat.color) {
+      const maxChannel = Math.max(mat.color.r, mat.color.g, mat.color.b);
+      if (maxChannel < 0.08) {
+        // Only scale up proportional brightness, NEVER set channels equal
+        mat.color.multiplyScalar(0.12 / Math.max(maxChannel, 0.01));
+      }
+    }
   }
 
 
@@ -534,9 +562,25 @@ export class MapLoader {
     this._updatePlayerSpawn();
   }
 
-  _updatePlayerSpawn(groundY = 2.0) {
-    this.playerSpawn.set(0, groundY + 0.1, 30);
-    console.log(`Player spawn set to guaranteed surface at y = ${groundY + 0.1}`);
+  _updatePlayerSpawn(groundY = 6.36) {
+    const safeGroundY = Math.max(groundY, 6.36);
+    // Guaranteed outdoor delivery courtyard outside building interior (13m+ open clearance, open sky above)
+    this.playerSpawn.set(35, safeGroundY + 0.1, 65);
+    
+    this.outdoorSpawns = [
+      { name: 'South Delivery Courtyard', pos: new THREE.Vector3(35, safeGroundY + 0.1, 65), yaw: -0.1 },
+      { name: 'Main Gate Access Road', pos: new THREE.Vector3(0, safeGroundY + 0.1, 95), yaw: 0.0 },
+      { name: 'East Transformer Perimeter', pos: new THREE.Vector3(45, safeGroundY + 0.1, 25), yaw: -Math.PI / 4 },
+      { name: 'West Exterior Walkway', pos: new THREE.Vector3(-35, safeGroundY + 0.1, 70), yaw: 0.1 }
+    ];
+    this.currentSpawnIndex = 0;
+    console.log(`Player spawn set to open outdoor courtyard at (${this.playerSpawn.x}, ${this.playerSpawn.y.toFixed(2)}, ${this.playerSpawn.z})`);
+  }
+
+  getNextOutdoorSpawn() {
+    if (!this.outdoorSpawns || this.outdoorSpawns.length === 0) return null;
+    this.currentSpawnIndex = (this.currentSpawnIndex + 1) % this.outdoorSpawns.length;
+    return this.outdoorSpawns[this.currentSpawnIndex];
   }
 
   _createFacilityBuilding(name, width, height, depth, posX, posZ, wallMat, trimMat) {

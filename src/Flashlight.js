@@ -47,8 +47,8 @@ export class Flashlight {
     this.spotLight.target = this.spotLightTarget;
     this.viewmodelGroup.add(this.spotLight);
 
-    // 2. Subtle localized spill/ambient point light (radius 3.5m)
-    this.ambientSpill = new THREE.PointLight(0xffecd0, 0.18, 3.5, 2.0);
+    // 2. Localized soft spill light (radius 8.0m) illuminating the ground and foreground
+    this.ambientSpill = new THREE.PointLight(0xffecd0, 0.55, 8.0, 1.5);
     this.ambientSpill.position.set(0, 0, 0.05);
     this.viewmodelGroup.add(this.ambientSpill);
 
@@ -195,7 +195,7 @@ export class Flashlight {
     } else {
       const batteryFactor = Math.max(0.3, this.battery / 100);
       this.spotLight.intensity = 3.5 * batteryFactor;
-      this.ambientSpill.intensity = 0.18 * batteryFactor;
+      this.ambientSpill.intensity = 0.55 * batteryFactor;
     }
   }
 
