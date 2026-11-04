@@ -1,0 +1,397 @@
+/**
+ * NUCLEAR OPACITY - 100% Synthetic Web Audio Sound Engine
+ * Zero external audio files. Pure procedural DSP synthesis.
+ */
+
+export class AudioManager {
+  constructor() {
+    this.ctx = null;
+    this.masterGain = null;
+    this.isUnlocked = false;
+
+    // Background electrical blackout hum nodes
+    this.blackoutOsc1 = null;
+    this.blackoutOsc2 = null;
+    this.blackoutSub = null;
+    this.blackoutGain = null;
+    this.isBlackoutActive = false;
+
+    // Geiger counter tracking
+    this.lastGeigerClickTime = 0;
+
+    // Heartbeat tracking
+    this.lastHeartbeatTime = 0;
+  }
+
+  /**
+   * Initializes or unlocks the AudioContext upon user gesture.
+   */
+  unlock() {
+    if (!this.ctx) {
+      const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+      if (!AudioContextClass) {
+        console.warn('Web Audio API not supported by this browser.');
+        return;
+      }
+      this.ctx = new AudioContextClass();
+      this.masterGain = this.ctx.createGain();
+      this.masterGain.gain.setValueAtTime(0.85, this.ctx.currentTime);
+      this.masterGain.connect(this.ctx.destination);
+    }
+
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch((err) => console.warn('Audio resume error:', err));
+    }
+
+    this.isUnlocked = true;
+  }
+
+  /**
+   * Helper to create a single-channel white noise buffer.
+   * @param {number} seconds
+   * @returns {AudioBuffer}
+   */
+  _createWhiteNoiseBuffer(seconds = 0.1) {
+    if (!this.ctx) return null;
+    const sampleRate = this.ctx.sampleRate;
+    const bufferSize = Math.floor(sampleRate * seconds);
+    const buffer = this.ctx.createBuffer(1, bufferSize, sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < bufferSize; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    return buffer;
+  }
+
+  /**
+   * 1. Geiger Click synthesis.
+   * Short, randomized burst of filtered noise.
+   * @param {number} distance - Distance to monster in world units
+   * @returns {boolean} Whether a click was played on this call
+   */
+  playGeigerClick(distance) {
+    if (!this.ctx || !this.isUnlocked) return false;
+    if (distance > 40) return false;
+
+    const now = this.ctx.currentTime;
+    
+    // Frequency calculation: 35m -> ~1 click/sec; 4m or closer -> up to 35 clicks/sec (screaming buzz)
+    const normDist = Math.max(0, Math.min(1, (distance - 4) / 32)); // 0 = close (4m), 1 = far (36m)
+    // Exponential curve: close = 0.028s interval, far = 1.1s interval
+    const baseInterval = 0.028 + Math.pow(normDist, 2.2) * 1.05;
+    // Add 25% jitter for authentic radioactive decay Poisson distribution
+    const jitter = (Math.random() - 0.5) * (baseInterval * 0.4);
+    const interval = Math.max(0.022, baseInterval + jitter);
+
+    if (now - this.lastGeigerClickTime < interval) {
+      return false;
+    }
+    this.lastGeigerClickTime = now;
+
+    // Short noise burst (5ms - 8ms)
+    const burstDuration = 0.007;
+    const noiseBuffer = this._createWhiteNoiseBuffer(burstDuration);
+    if (!noiseBuffer) return false;
+
+    const noiseSource = this.ctx.createBufferSource();
+    noiseSource.buffer = noiseBuffer;
+
+    // High-pass filter around 2800Hz - 4200Hz for sharp geiger 'tick'
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.setValueAtTime(3200 + Math.random() * 800, now);
+
+    // Peak filter for sensor resonance
+    const peakFilter = this.ctx.createBiquadFilter();
+    peakFilter.type = 'peaking';
+    peakFilter.frequency.setValueAtTime(4500, now);
+    peakFilter.gain.setValueAtTime(6.0, now);
+
+    // Click gain envelope with sharp exponential decay
+    const gainNode = this.ctx.createGain();
+    const clickVolume = 0.35 + (1 - normDist) * 0.45;
+    gainNode.gain.setValueAtTime(clickVolume, now);
+    gainNode.gain.exponentialRampToValueAtTime(0.0001, now + burstDuration);
+
+    noiseSource.connect(filter);
+    filter.connect(peakFilter);
+    peakFilter.connect(gainNode);
+    gainNode.connect(this.masterGain);
+
+    noiseSource.start(now);
+    noiseSource.stop(now + burstDuration);
+    return true;
+  }
+
+  /**
+   * 2. Footstep audio generation.
+   * Ground: low-frequency muffled thud.
+   * Catwalk: sharp metallic ping/resonance.
+   * @param {boolean} isSprinting
+   * @param {boolean} isCatwalk
+   */
+  playFootstep(isSprinting = false, isCatwalk = false) {
+    if (!this.ctx || !this.isUnlocked) return;
+
+    const now = this.ctx.currentTime;
+    const pitchMultiplier = isSprinting ? 1.2 : 1.0;
+    const volumeMultiplier = isSprinting ? 1.4 : 0.8;
+
+    if (isCatwalk) {
+      // Metallic resonant step
+      // Metal clang oscillator
+      const osc = this.ctx.createOscillator();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(380 * pitchMultiplier + Math.random() * 40, now);
+      osc.frequency.exponentialRampToValueAtTime(90, now + 0.12);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(1400, now);
+      filter.Q.setValueAtTime(8, now);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.25 * volumeMultiplier, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(now);
+      osc.stop(now + 0.16);
+    } else {
+      // Concrete thud: low sine drop + gentle noise scuff
+      const osc = this.ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(95 * pitchMultiplier, now);
+      osc.frequency.exponentialRampToValueAtTime(35, now + 0.09);
+
+      const lowpass = this.ctx.createBiquadFilter();
+      lowpass.type = 'lowpass';
+      lowpass.frequency.setValueAtTime(180, now);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.4 * volumeMultiplier, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
+
+      osc.connect(lowpass);
+      lowpass.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(now);
+      osc.stop(now + 0.1);
+
+      // Scuff noise
+      const noise = this._createWhiteNoiseBuffer(0.04);
+      if (noise) {
+        const nSrc = this.ctx.createBufferSource();
+        nSrc.buffer = noise;
+        const nFilter = this.ctx.createBiquadFilter();
+        nFilter.type = 'bandpass';
+        nFilter.frequency.setValueAtTime(600, now);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.12 * volumeMultiplier, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+
+        nSrc.connect(nFilter);
+        nFilter.connect(nGain);
+        nGain.connect(this.masterGain);
+        nSrc.start(now);
+        nSrc.stop(now + 0.04);
+      }
+    }
+  }
+
+  /**
+   * 3. Jumpscare Stinger.
+   * Terrifying, dissonant cluster + guttural screaming screech + sudden surge.
+   */
+  playJumpscareStinger() {
+    if (!this.ctx || !this.isUnlocked) return;
+
+    const now = this.ctx.currentTime;
+    const duration = 2.4;
+
+    // Dissonant detuned sawtooth cluster
+    const clusterFreqs = [120, 154, 182, 228, 480, 520, 710];
+    clusterFreqs.forEach((freq, idx) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = idx % 2 === 0 ? 'sawtooth' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now);
+      // Pitch bend down terrifyingly
+      osc.frequency.exponentialRampToValueAtTime(freq * 0.45, now + duration);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      osc.connect(gain);
+      gain.connect(this.masterGain);
+
+      osc.start(now);
+      osc.stop(now + duration);
+    });
+
+    // Harsh white noise screech burst
+    const noiseBuffer = this._createWhiteNoiseBuffer(duration * 0.8);
+    if (noiseBuffer) {
+      const noiseSrc = this.ctx.createBufferSource();
+      noiseSrc.buffer = noiseBuffer;
+
+      const screechFilter = this.ctx.createBiquadFilter();
+      screechFilter.type = 'bandpass';
+      screechFilter.frequency.setValueAtTime(1800, now);
+      screechFilter.Q.setValueAtTime(4.5, now);
+      screechFilter.frequency.exponentialRampToValueAtTime(800, now + duration * 0.7);
+
+      const noiseGain = this.ctx.createGain();
+      noiseGain.gain.setValueAtTime(0.85, now);
+      noiseGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.8);
+
+      noiseSrc.connect(screechFilter);
+      screechFilter.connect(noiseGain);
+      noiseGain.connect(this.masterGain);
+
+      noiseSrc.start(now);
+      noiseSrc.stop(now + duration * 0.8);
+    }
+
+    // Heavy low impact boom
+    const subOsc = this.ctx.createOscillator();
+    subOsc.type = 'sine';
+    subOsc.frequency.setValueAtTime(85, now);
+    subOsc.frequency.exponentialRampToValueAtTime(24, now + 1.2);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.9, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 1.2);
+
+    subOsc.connect(subGain);
+    subGain.connect(this.masterGain);
+    subOsc.start(now);
+    subOsc.stop(now + 1.2);
+  }
+
+  /**
+   * 4. Blackout Transformer Drone.
+   * Deep 50Hz/60Hz electrical transformer drone with resonant harmonics.
+   * @param {boolean} active
+   */
+  toggleBlackoutHum(active) {
+    if (!this.ctx || !this.isUnlocked) return;
+
+    const now = this.ctx.currentTime;
+
+    if (active && !this.isBlackoutActive) {
+      this.isBlackoutActive = true;
+
+      this.blackoutGain = this.ctx.createGain();
+      this.blackoutGain.gain.setValueAtTime(0.001, now);
+      this.blackoutGain.gain.exponentialRampToValueAtTime(0.28, now + 1.5);
+      this.blackoutGain.connect(this.masterGain);
+
+      // Primary 60Hz industrial mains hum
+      this.blackoutOsc1 = this.ctx.createOscillator();
+      this.blackoutOsc1.type = 'sawtooth';
+      this.blackoutOsc1.frequency.setValueAtTime(60, now);
+
+      // 120Hz secondary harmonic
+      this.blackoutOsc2 = this.ctx.createOscillator();
+      this.blackoutOsc2.type = 'sine';
+      this.blackoutOsc2.frequency.setValueAtTime(120, now);
+
+      // 30Hz sub rumble
+      this.blackoutSub = this.ctx.createOscillator();
+      this.blackoutSub.type = 'sine';
+      this.blackoutSub.frequency.setValueAtTime(30, now);
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(280, now);
+
+      this.blackoutOsc1.connect(filter);
+      this.blackoutOsc2.connect(filter);
+      this.blackoutSub.connect(filter);
+      filter.connect(this.blackoutGain);
+
+      this.blackoutOsc1.start(now);
+      this.blackoutOsc2.start(now);
+      this.blackoutSub.start(now);
+    } else if (!active && this.isBlackoutActive) {
+      this.isBlackoutActive = false;
+      if (this.blackoutGain) {
+        this.blackoutGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.8);
+        setTimeout(() => {
+          try {
+            this.blackoutOsc1?.stop();
+            this.blackoutOsc2?.stop();
+            this.blackoutSub?.stop();
+            this.blackoutOsc1?.disconnect();
+            this.blackoutOsc2?.disconnect();
+            this.blackoutSub?.disconnect();
+            this.blackoutGain?.disconnect();
+          } catch {
+            // Already cleaned up
+          }
+        }, 850);
+      }
+    }
+  }
+
+  /**
+   * Flashlight switch click sound.
+   * @param {boolean} on
+   */
+  playFlashlightClick(on = true) {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(on ? 1600 : 1200, now);
+    osc.frequency.exponentialRampToValueAtTime(400, now + 0.025);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.18, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 0.025);
+  }
+
+  /**
+   * Monster distant guttural groans or metallic scrapes.
+   */
+  playMonsterGroan() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(75, now);
+    osc.frequency.linearRampToValueAtTime(110, now + 0.8);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 2.0);
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(350, now);
+    filter.Q.setValueAtTime(3.0, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.15, now + 0.4);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.0);
+
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 2.0);
+  }
+}

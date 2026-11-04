@@ -1,0 +1,305 @@
+/**
+ * NUCLEAR OPACITY - MAIN ORCHESTRATOR (TESTING MODE - NO MONSTER)
+ * Connects WebGLRenderer, MapLoader, PlayerController, Flashlight,
+ * AudioManager, and HUD UI elements for facility exploration and testing.
+ */
+
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { AudioManager } from './AudioManager.js';
+import { MapLoader } from './MapLoader.js';
+import { PlayerController } from './PlayerController.js';
+import { Flashlight } from './Flashlight.js';
+
+class NuclearOpacityGame {
+  constructor() {
+    window.game = this;
+    window.THREE = THREE;
+    this.canvas = document.getElementById('webgl-canvas');
+    this.clock = new THREE.Clock();
+    this.isBlackout = false;
+    this.isFreeCam = false;
+
+    // UI elements cache
+    this.blocker = document.getElementById('blocker');
+    this.debugMenu = document.getElementById('debug-menu');
+    this.deathScreen = document.getElementById('death-screen');
+    this.staminaFill = document.querySelector('.stamina-fill');
+    this.batteryFill = document.querySelector('.battery-fill');
+    this.batteryText = document.querySelector('.battery-text');
+    this.cpmText = document.querySelector('.geiger-cpm-text');
+    this.geigerBar = document.querySelector('.geiger-level-bar');
+
+    this._initThree();
+    this._initSystems();
+    this._initEventListeners();
+    this._startLoop();
+  }
+
+  _initThree() {
+    // Software WebGL detection guard for headless / low-spec runners
+    this.isSoftwareGl = (() => {
+      try {
+        const gl = document.createElement('canvas').getContext('webgl2');
+        if (!gl) return true;
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+        const gpu = String(gl.getParameter(param));
+        gl.getExtension('WEBGL_lose_context')?.loseContext();
+        return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+      } catch {
+        return false;
+      }
+    })();
+
+    // Scene setup
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x020204);
+
+    // Thick atmospheric fog limiting vision to ~20 meters
+    this.scene.fog = new THREE.FogExp2(0x020204, 0.038);
+
+    // Camera setup
+    this.camera = new THREE.PerspectiveCamera(
+      72,
+      window.innerWidth / window.innerHeight,
+      0.08,
+      300
+    );
+    this.scene.add(this.camera);
+
+    // WebGL Renderer setup
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas,
+      antialias: !this.isSoftwareGl,
+      powerPreference: 'high-performance',
+    });
+    this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    // Modern color management
+    if ('outputColorSpace' in this.renderer) {
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    }
+
+    // Studio environment reflection for PBR metallic realism
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      pmrem.dispose();
+    } catch {
+      // Fallback if RoomEnvironment is not available
+    }
+
+    // Ultra-dim emergency ambient lighting (grim industrial baseline)
+    this.ambientLight = new THREE.AmbientLight(0x111122, 0.06);
+    this.scene.add(this.ambientLight);
+
+    // Hemispherical subtle fill (cold industrial sky, muddy earth)
+    this.hemiLight = new THREE.HemisphereLight(0x18202c, 0x080a0e, 0.08);
+    this.scene.add(this.hemiLight);
+  }
+
+  _initSystems() {
+    // 1. Audio Manager (Web Audio API)
+    this.audioManager = new AudioManager();
+
+    // 2. Map Loader
+    this.mapLoader = new MapLoader(this.scene);
+    this.mapLoader.load('/models/nuclearplant.glb').then(() => {
+      if (this.playerController) {
+        this.playerController.resetToSpawn();
+      }
+    });
+
+    // 3. Player Controller
+    this.playerController = new PlayerController(
+      this.camera,
+      document.body,
+      this.mapLoader,
+      this.audioManager
+    );
+    this.playerController.resetToSpawn();
+
+    // 4. Flashlight attached to camera
+    this.flashlight = new Flashlight(this.camera, this.audioManager);
+  }
+
+  _initEventListeners() {
+    // Window Resize
+    window.addEventListener('resize', () => {
+      this.camera.aspect = window.innerWidth / window.innerHeight;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    // Blocker Click-to-Play
+    if (this.blocker) {
+      this.blocker.addEventListener('click', () => {
+        this.audioManager.unlock();
+        this.playerController.lock();
+        this.blocker.style.display = 'none';
+      });
+    }
+
+    // PointerLock state synchronization
+    document.addEventListener('pointerlockchange', () => {
+      if (document.pointerLockElement !== document.body) {
+        if (this.blocker) this.blocker.style.display = 'flex';
+      }
+    });
+
+    // Debug Menu Buttons
+    document.getElementById('btn-blackout')?.addEventListener('click', () => this.toggleBlackout());
+    document.getElementById('btn-freecam')?.addEventListener('click', () => this.toggleFreeCam());
+    document.getElementById('btn-restart')?.addEventListener('click', () => this.restartGame());
+
+    // Global Key Shortcuts
+    window.addEventListener('keydown', (e) => {
+      switch (e.code) {
+        case 'KeyH':
+          this.toggleDebugMenu();
+          break;
+        case 'KeyB':
+          this.toggleBlackout();
+          break;
+        case 'KeyT':
+          this.toggleFreeCam();
+          break;
+      }
+    });
+  }
+
+  toggleDebugMenu() {
+    if (!this.debugMenu) return;
+    this.debugMenu.classList.toggle('hidden');
+  }
+
+  toggleBlackout() {
+    this.isBlackout = !this.isBlackout;
+    this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.06;
+    this.hemiLight.intensity = this.isBlackout ? 0.01 : 0.08;
+    this.scene.fog.density = this.isBlackout ? 0.055 : 0.038;
+    this.audioManager.toggleBlackoutHum(this.isBlackout);
+
+    const btn = document.getElementById('btn-blackout');
+    if (btn) {
+      btn.innerHTML = `TOGGLE BLACKOUT <span class="key">[B]: ${this.isBlackout ? 'ON' : 'OFF'}</span>`;
+    }
+  }
+
+  toggleFreeCam() {
+    this.isFreeCam = !this.isFreeCam;
+    this.playerController.isFreeCam = this.isFreeCam;
+    const btn = document.getElementById('btn-freecam');
+    if (btn) {
+      btn.innerHTML = `FREE-CAM INSPECT <span class="key">[T]: ${this.isFreeCam ? 'ON' : 'OFF'}</span>`;
+    }
+  }
+
+  restartGame() {
+    if (this.deathScreen) this.deathScreen.classList.remove('active');
+    const jumpscareOverlay = document.getElementById('jumpscare-overlay');
+    if (jumpscareOverlay) jumpscareOverlay.classList.remove('active');
+
+    this.playerController.resetToSpawn();
+    this.playerController.unfreeze();
+    this.flashlight.battery = 100;
+    this.flashlight.isOn = true;
+
+    // Re-lock controls
+    this.playerController.lock();
+  }
+
+  _updateHUD(distanceToMonster) {
+    // 1. Stamina Bar
+    if (this.staminaFill) {
+      const staminaPct = Math.max(0, Math.min(100, this.playerController.stamina));
+      this.staminaFill.style.width = `${staminaPct}%`;
+      this.staminaFill.classList.toggle('exhausted', this.playerController.isExhausted);
+    }
+
+    // 2. Flashlight Battery
+    if (this.batteryFill && this.batteryText) {
+      const batteryPct = Math.max(0, Math.round(this.flashlight.battery));
+      this.batteryFill.style.width = `${batteryPct}%`;
+      this.batteryFill.classList.toggle('low', batteryPct < 20);
+      this.batteryText.textContent = `${batteryPct}%`;
+    }
+
+    // 3. Geiger Counter CPM Digital Readout & Needle Bar (Safe baseline during test mode)
+    if (this.cpmText && this.geigerBar) {
+      const cpm = 22 + Math.floor(Math.random() * 5);
+      const barPct = 6;
+      this.cpmText.textContent = `${cpm.toLocaleString()} CPM`;
+      this.geigerBar.style.width = `${barPct}%`;
+      this.cpmText.classList.remove('geiger-danger');
+    }
+  }
+
+  _afterDraw(cb) {
+    try {
+      const gl = this.renderer.getContext();
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          window.setTimeout(poll, 4);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          window.setTimeout(cb, 60);
+        }
+      };
+      window.setTimeout(poll, 4);
+    } catch {
+      window.setTimeout(cb, 60);
+    }
+  }
+
+  _startLoop() {
+    const tick = () => {
+      const delta = Math.min(this.clock.getDelta(), 0.1);
+
+      // 1. Update Player Controller
+      this.playerController.update(delta);
+
+      // 2. Update Flashlight viewmodel & battery
+      this.flashlight.update(
+        delta,
+        this.playerController.isMoving,
+        this.playerController.keys.sprint && !this.playerController.isExhausted
+      );
+
+      // 3. Blinking red sector alarm beacon
+      if (this.mapLoader.reactorBeacon) {
+        const beaconPulse = Math.sin(this.clock.getElapsedTime() * 4.0);
+        this.mapLoader.reactorBeacon.material.emissiveIntensity = beaconPulse > 0 ? 2.5 : 0.2;
+      }
+
+      // 4. Update HUD UI
+      this._updateHUD(50.0);
+
+      // 5. Render Scene
+      this.renderer.render(this.scene, this.camera);
+
+      // Loop scheduling: paced afterDraw on software WebGL, rAF on GPU
+      if (this.isSoftwareGl) {
+        this._afterDraw(tick);
+      } else {
+        requestAnimationFrame(tick);
+      }
+    };
+
+    tick();
+  }
+}
+
+// Instantiate game on page load
+window.addEventListener('DOMContentLoaded', () => {
+  new NuclearOpacityGame();
+});

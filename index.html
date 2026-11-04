@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Nuclear Opacity - 3D Survival Horror</title>
+    <meta name="description" content="Stage 1 Single-Player 3D survival horror engine set in the abandoned Sector 09 Nuclear Facility." />
+    <meta property="og:title" content="Nuclear Opacity - 3D Survival Horror" />
+    <meta property="og:description" content="Stage 1 Single-Player 3D survival horror engine set in the abandoned Sector 09 Nuclear Facility." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <!-- 3D Full-Window WebGL Canvas -->
+    <canvas id="webgl-canvas"></canvas>
+
+    <!-- CRT Scanline & Heavy Vignette Post-Processing Simulation -->
+    <div class="crt-overlay"></div>
+    <div class="noise-overlay"></div>
+
+    <!-- Central Subtle Reticle -->
+    <div id="crosshair"></div>
+
+    <!-- In-Game Horror HUD -->
+    <div id="hud">
+      <!-- Top Row -->
+      <div class="hud-top-row">
+        <!-- Flashlight Battery Indicator -->
+        <div class="hud-panel">
+          <span class="hud-label">FLASHLIGHT [F]</span>
+          <div class="battery-indicator">
+            <div class="battery-icon">
+              <div class="battery-fill"></div>
+            </div>
+            <span class="hud-value battery-text">100%</span>
+          </div>
+        </div>
+
+        <!-- Sector Status Badge -->
+        <div class="hud-panel sector-badge">
+          <span class="hud-label">FACILITY STATUS</span>
+          <span class="sector-name">SECTOR 09 - CRITICAL</span>
+        </div>
+      </div>
+
+      <!-- Bottom Row -->
+      <div class="hud-bottom-row">
+        <!-- Stamina Bar (Bottom-Left) -->
+        <div class="hud-panel stamina-container">
+          <span class="hud-label">STAMINA [SHIFT]</span>
+          <div class="stamina-meter-bar">
+            <div class="stamina-fill"></div>
+          </div>
+        </div>
+
+        <!-- Geiger Counter CPM Meter (Bottom-Right) -->
+        <div class="hud-panel geiger-container">
+          <div class="geiger-header">
+            <span class="hud-label">RADIATION SENSOR</span>
+            <span class="hud-value geiger-cpm-text">24 CPM</span>
+          </div>
+          <div class="geiger-needle-track">
+            <div class="geiger-level-bar"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Click-to-Play Blocker Overlay -->
+    <div id="blocker">
+      <div class="title-box">
+        <h1 class="game-title">NUCLEAR OPACITY</h1>
+        <div class="game-subtitle">SECTOR 09 // SINGLE-PLAYER ENGINE</div>
+        <div class="start-prompt">CLICK TO ENTER FACILITY</div>
+        <div class="controls-grid">
+          <div class="ctrl-item"><span class="key-tag">WASD</span> Move</div>
+          <div class="ctrl-item"><span class="key-tag">SHIFT</span> Sprint</div>
+          <div class="ctrl-item"><span class="key-tag">C</span> Crouch</div>
+          <div class="ctrl-item"><span class="key-tag">F</span> Toggle Flashlight</div>
+          <div class="ctrl-item"><span class="key-tag">H</span> Debug HUD</div>
+          <div class="ctrl-item"><span class="key-tag">T</span> Free-Cam</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Jumpscare Static & Red Vignette Distortion Overlay -->
+    <div id="jumpscare-overlay"></div>
+
+    <!-- Death Screen -->
+    <div id="death-screen">
+      <div class="death-title">YOU WERE CONSUMED</div>
+      <div class="death-sub">RADIATION CRITICAL // ENTITY CONTACT TERMINAL</div>
+      <button id="btn-restart" class="restart-btn">PRESS [R] TO RESTART</button>
+    </div>
+
+    <!-- Debug Control Overlay (Toggle with key [H]) -->
+    <div id="debug-menu" class="hidden">
+      <div class="debug-title">
+        <span>FACILITY DEBUG MENU</span>
+        <span class="key">[H]</span>
+      </div>
+      <button id="btn-blackout" class="debug-btn">
+        TOGGLE BLACKOUT <span class="key">[B]: OFF</span>
+      </button>
+      <button id="btn-freecam" class="debug-btn">
+        FREE-CAM INSPECT <span class="key">[T]: OFF</span>
+      </button>
+    </div>
+
+    <!-- Main ES Module Orchestrator -->
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

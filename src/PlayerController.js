@@ -1,0 +1,407 @@
+/**
+ * NUCLEAR OPACITY - FIRST-PERSON PLAYER CONTROLLER
+ * First-person navigation with pointer lock, smooth crouching, stamina-managed sprint,
+ * downward elevation raycasting, footstep audio triggers, and camera snap controls.
+ */
+
+import * as THREE from 'three';
+
+export class PlayerController {
+  constructor(camera, domElement, mapLoader, audioManager) {
+    this.camera = camera;
+    this.domElement = domElement || document.body;
+    this.mapLoader = mapLoader;
+    this.audioManager = audioManager;
+
+    // Movement speeds (m/s)
+    this.WALK_SPEED = 3.2;
+    this.SPRINT_SPEED = 5.5;
+    this.CROUCH_SPEED = 1.6;
+
+    // Camera heights
+    this.STANDING_HEIGHT = 1.7;
+    this.CROUCHING_HEIGHT = 0.9;
+    this.currentEyeHeight = this.STANDING_HEIGHT;
+    this.targetEyeHeight = this.STANDING_HEIGHT;
+
+    // Position & orientation
+    this.position = new THREE.Vector3().copy(this.mapLoader.playerSpawn);
+    this.camera.position.copy(this.position);
+    this.pitch = 0; // Look up/down (radians)
+    this.yaw = 0;   // Look left/right (radians)
+    this.mouseSensitivity = 0.0022;
+
+    // Key states
+    this.keys = {
+      forward: false,
+      backward: false,
+      left: false,
+      right: false,
+      sprint: false,
+      crouch: false,
+    };
+
+    // Stamina system (0 to 100)
+    this.stamina = 100.0;
+    this.isExhausted = false;
+    this.STAMINA_DRAIN_RATE = 20.0;    // 100 -> 0 in 5 seconds
+    this.STAMINA_RECOVERY_RATE = 14.0; // Recovers to 100 in ~7 seconds
+    this.RECOVERY_THRESHOLD = 25.0;    // Must recover to 25 to sprint again
+
+    // State flags
+    this.isLocked = false;
+    this.isFrozen = false;
+    this.isCrouched = false;
+    this.isMoving = false;
+    this.isFreeCam = false;
+
+    // Footstep distance tracker
+    this.footstepDistance = 0.0;
+    this.lastGroundMesh = null;
+
+    // Raycaster for floor snapping
+    this.floorRaycaster = new THREE.Raycaster();
+    this.floorRaycaster.ray.direction.set(0, -1, 0);
+
+    // Temp vectors for math without GC allocations
+    this._moveDirection = new THREE.Vector3();
+    this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
+    this._groundProbePos = new THREE.Vector3();
+
+    this._bindEvents();
+  }
+
+  _bindEvents() {
+    // Keyboard listeners
+    window.addEventListener('keydown', (e) => this._onKeyDown(e));
+    window.addEventListener('keyup', (e) => this._onKeyUp(e));
+
+    // Pointer lock mouse movement
+    document.addEventListener('mousemove', (e) => this._onMouseMove(e));
+
+    // Pointer lock state changes
+    document.addEventListener('pointerlockchange', () => {
+      this.isLocked = document.pointerLockElement === this.domElement;
+    });
+  }
+
+  _onKeyDown(e) {
+    if (this.isFrozen) return;
+
+    switch (e.code) {
+      case 'KeyW':
+      case 'ArrowUp':
+        this.keys.forward = true;
+        break;
+      case 'KeyS':
+      case 'ArrowDown':
+        this.keys.backward = true;
+        break;
+      case 'KeyA':
+      case 'ArrowLeft':
+        this.keys.left = true;
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        this.keys.right = true;
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        this.keys.sprint = true;
+        break;
+      case 'KeyC':
+        // Toggle crouch
+        this.isCrouched = !this.isCrouched;
+        this.targetEyeHeight = this.isCrouched ? this.CROUCHING_HEIGHT : this.STANDING_HEIGHT;
+        const crosshair = document.getElementById('crosshair');
+        if (crosshair) crosshair.classList.toggle('crouched', this.isCrouched);
+        break;
+    }
+  }
+
+  _onKeyUp(e) {
+    switch (e.code) {
+      case 'KeyW':
+      case 'ArrowUp':
+        this.keys.forward = false;
+        break;
+      case 'KeyS':
+      case 'ArrowDown':
+        this.keys.backward = false;
+        break;
+      case 'KeyA':
+      case 'ArrowLeft':
+        this.keys.left = false;
+        break;
+      case 'KeyD':
+      case 'ArrowRight':
+        this.keys.right = false;
+        break;
+      case 'ShiftLeft':
+      case 'ShiftRight':
+        this.keys.sprint = false;
+        break;
+    }
+  }
+
+  _onMouseMove(e) {
+    if (!this.isLocked || this.isFrozen) return;
+
+    const movementX = e.movementX || 0;
+    const movementY = e.movementY || 0;
+
+    this.yaw -= movementX * this.mouseSensitivity;
+    this.pitch -= movementY * this.mouseSensitivity;
+
+    // Clamp vertical look between -85° and +85°
+    const maxPitch = Math.PI / 2 - 0.05;
+    this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
+
+    this._updateCameraRotation();
+  }
+
+  _updateCameraRotation() {
+    this._euler.set(this.pitch, this.yaw, 0);
+    this.camera.quaternion.setFromEuler(this._euler);
+  }
+
+  /**
+   * Request Pointer Lock on container element.
+   */
+  lock() {
+    this.domElement.requestPointerLock?.();
+  }
+
+  /**
+   * Unlock Pointer Lock.
+   */
+  unlock() {
+    if (document.exitPointerLock) {
+      document.exitPointerLock();
+    }
+  }
+
+  /**
+   * Freeze player controls (used for jumpscares and death).
+   */
+  freeze() {
+    this.isFrozen = true;
+    this.keys.forward = false;
+    this.keys.backward = false;
+    this.keys.left = false;
+    this.keys.right = false;
+    this.keys.sprint = false;
+  }
+
+  /**
+   * Unfreeze player controls.
+   */
+  unfreeze() {
+    this.isFrozen = false;
+  }
+
+  /**
+   * Snap or rotate camera to face a target point (e.g. monster head during jumpscare).
+   * @param {THREE.Vector3} targetPos
+   * @param {number} t - Interpolation alpha (1.0 = instant snap)
+   */
+  lookAt(targetPos, t = 1.0) {
+    const dir = new THREE.Vector3().subVectors(targetPos, this.camera.position).normalize();
+    const targetPitch = Math.asin(dir.y);
+    const targetYaw = Math.atan2(-dir.x, -dir.z);
+
+    if (t >= 1.0) {
+      this.pitch = targetPitch;
+      this.yaw = targetYaw;
+    } else {
+      this.pitch = THREE.MathUtils.lerp(this.pitch, targetPitch, t);
+      // Angular yaw interpolation
+      let diff = (targetYaw - this.yaw) % (Math.PI * 2);
+      if (diff < -Math.PI) diff += Math.PI * 2;
+      if (diff > Math.PI) diff -= Math.PI * 2;
+      this.yaw += diff * t;
+    }
+    this._updateCameraRotation();
+  }
+
+  /**
+   * Per-frame update loop.
+   * @param {number} delta - Delta time in seconds
+   */
+  update(delta) {
+    if (this.isFrozen && !this.isFreeCam) return;
+
+    // Smooth crouch eye-height transition
+    this.currentEyeHeight = THREE.MathUtils.damp(
+      this.currentEyeHeight,
+      this.targetEyeHeight,
+      12,
+      delta
+    );
+
+    // Compute input movement vector in camera planar direction
+    this._moveDirection.set(0, 0, 0);
+
+    if (this.keys.forward) this._moveDirection.z -= 1;
+    if (this.keys.backward) this._moveDirection.z += 1;
+    if (this.keys.left) this._moveDirection.x -= 1;
+    if (this.keys.right) this._moveDirection.x += 1;
+
+    this.isMoving = this._moveDirection.lengthSq() > 0.0001;
+
+    // Determine current speed and update stamina
+    let isSprinting = false;
+    let currentSpeed = this.WALK_SPEED;
+
+    if (this.isCrouched) {
+      currentSpeed = this.CROUCH_SPEED;
+      // Recover stamina slowly while crouching
+      this.stamina = Math.min(100, this.stamina + this.STAMINA_RECOVERY_RATE * 0.75 * delta);
+    } else if (this.keys.sprint && this.isMoving && !this.isExhausted) {
+      isSprinting = true;
+      currentSpeed = this.SPRINT_SPEED;
+      this.stamina -= this.STAMINA_DRAIN_RATE * delta;
+
+      if (this.stamina <= 0) {
+        this.stamina = 0;
+        this.isExhausted = true; // Forced walking until threshold reached
+      }
+    } else {
+      // Walking or idle: replenish stamina
+      this.stamina += this.STAMINA_RECOVERY_RATE * delta;
+      if (this.stamina >= this.RECOVERY_THRESHOLD) {
+        this.isExhausted = false;
+      }
+      if (this.stamina > 100) {
+        this.stamina = 100;
+      }
+    }
+
+    // Apply movement with obstacle collision detection
+    if (this.isMoving) {
+      this._moveDirection.normalize();
+
+      // Transform direction by camera yaw only (horizontal plane)
+      const cos = Math.cos(this.yaw);
+      const sin = Math.sin(this.yaw);
+      const moveX = (this._moveDirection.x * cos + this._moveDirection.z * sin) * currentSpeed * delta;
+      const moveZ = (-this._moveDirection.x * sin + this._moveDirection.z * cos) * currentSpeed * delta;
+
+      // Test X movement collision
+      const nextX = this.position.x + moveX;
+      if (!this._checkCollision(nextX, this.position.z)) {
+        this.position.x = nextX;
+      }
+
+      // Test Z movement collision
+      const nextZ = this.position.z + moveZ;
+      if (!this._checkCollision(this.position.x, nextZ)) {
+        this.position.z = nextZ;
+      }
+
+      // Soft clamp within facility boundary
+      this.position.x = Math.max(-122, Math.min(122, this.position.x));
+      this.position.z = Math.max(-122, Math.min(122, this.position.z));
+
+      // Accumulate distance for footstep audio
+      const distStep = Math.hypot(moveX, moveZ);
+      this.footstepDistance += distStep;
+
+      const stepInterval = isSprinting ? 1.45 : this.isCrouched ? 2.8 : 2.1;
+      if (this.footstepDistance >= stepInterval) {
+        this.footstepDistance = 0;
+        const isCatwalk = this.mapLoader.isCatwalkSurface(this.lastGroundMesh);
+        this.audioManager.playFootstep(isSprinting, isCatwalk);
+      }
+    }
+
+    // Ground raycast for elevation snap (steps, ramps, catwalks)
+    if (!this.isFreeCam) {
+      this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
+      this.floorRaycaster.ray.origin.copy(this._groundProbePos);
+
+      const intersects = this.floorRaycaster.intersectObjects(this.mapLoader.colliders, true);
+      if (intersects.length > 0) {
+        const hit = intersects[0];
+        this.lastGroundMesh = hit.object;
+        const targetGroundY = hit.point.y;
+
+        // Smoothly snap player elevation
+        this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 16, delta);
+      } else {
+        // Fallback to map spawn ground Y
+        this.position.y = THREE.MathUtils.damp(this.position.y, this.mapLoader.playerSpawn.y, 8, delta);
+      }
+
+      // Safety guard against falling under the map
+      if (this.position.y < this.mapLoader.playerSpawn.y - 5.0) {
+        this.position.y = this.mapLoader.playerSpawn.y;
+      }
+
+      this.camera.position.set(
+        this.position.x,
+        this.position.y + this.currentEyeHeight,
+        this.position.z
+      );
+    }
+  }
+
+  /**
+   * Checks horizontal obstacle and wall collisions.
+   * @param {number} targetX
+   * @param {number} targetZ
+   * @returns {boolean}
+   */
+  _checkCollision(targetX, targetZ) {
+    if (!this.mapLoader || !this.mapLoader.colliders || this.mapLoader.colliders.length === 0) {
+      return false;
+    }
+
+    const radius = 0.45; // Player body collision radius
+    const checkHeight = 1.0; 
+    const origin = new THREE.Vector3(this.position.x, this.position.y + checkHeight, this.position.z);
+    const targetPos = new THREE.Vector3(targetX, this.position.y + checkHeight, targetZ);
+    const dir = new THREE.Vector3().subVectors(targetPos, origin);
+    const dist = dir.length();
+
+    if (dist < 0.0001) return false;
+    const maxDist = radius + dist;
+    dir.normalize();
+
+    const raycaster = new THREE.Raycaster(origin, dir, 0, maxDist);
+    const intersects = raycaster.intersectObjects(this.mapLoader.colliders, true);
+
+    for (const hit of intersects) {
+      if (hit.distance < maxDist) {
+        // Ignore horizontal floors/ground planes
+        if (hit.face && hit.face.normal) {
+          if (hit.face.normal.y > 0.6) {
+            continue;
+          }
+        }
+        return true; // Wall or obstacle collision detected
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Resets player position to spawn.
+   */
+  resetToSpawn() {
+    this.position.copy(this.mapLoader.playerSpawn);
+    this.camera.position.set(
+      this.position.x,
+      this.position.y + this.STANDING_HEIGHT,
+      this.position.z
+    );
+    this.pitch = 0;
+    this.yaw = Math.PI * 0.9; // Face towards reactor
+    this._updateCameraRotation();
+    this.stamina = 100;
+    this.isExhausted = false;
+    this.isCrouched = false;
+    this.targetEyeHeight = this.STANDING_HEIGHT;
+    this.currentEyeHeight = this.STANDING_HEIGHT;
+  }
+}

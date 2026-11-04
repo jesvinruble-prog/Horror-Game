@@ -1,0 +1,6 @@
+{
+  "name": "Nuclear Opacity - 3D Survival Horror",
+  "description": "Stage 1 Single-Player 3D survival horror engine set in the abandoned Sector 09 Nuclear Facility.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
