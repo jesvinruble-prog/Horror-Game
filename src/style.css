@@ -521,7 +521,10 @@ html, body {
   touch-action: none;
 }
 
-body.touch-device #mobile-controls,
+body.touch-device #mobile-controls {
+  display: block;
+}
+
 @media (pointer: coarse) and (hover: none) {
   #mobile-controls {
     display: block;
