@@ -59,25 +59,25 @@ export class Sector5Interior {
   }
 
   _buildMaterials() {
-    // 1. Reinforced concrete floor with grit (off-white)
+    // 1. Reinforced concrete floor (off-white)
     this.floorMat = new THREE.MeshStandardMaterial({
-      color: 0xf0eee9,
-      roughness: 0.85,
+      color: 0xf5f3ed,
+      roughness: 0.80,
       metalness: 0.05,
     });
 
     // 2. Concrete lower wainscot wall (off-white)
     this.wallConcreteMat = new THREE.MeshStandardMaterial({
-      color: 0xefede8,
-      roughness: 0.90,
+      color: 0xf5f3ed,
+      roughness: 0.85,
       metalness: 0.05,
     });
 
-    // 3. Corrugated steel upper wall cladding
+    // 3. Corrugated steel upper wall cladding (off-white)
     this.wallSteelMat = new THREE.MeshStandardMaterial({
-      color: 0x424a56,
-      roughness: 0.60,
-      metalness: 0.55,
+      color: 0xe8e6df,
+      roughness: 0.65,
+      metalness: 0.20,
     });
 
     // 4. Heavy steel trusses and columns
@@ -129,14 +129,11 @@ export class Sector5Interior {
       metalness: 0.20,
     });
 
-    // 11. White glowing door material
-    this.doorGlowMat = new THREE.MeshStandardMaterial({
+    // 11. White glowing door material (toneMapped: false for pure bright white glow)
+    this.doorGlowMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
-      emissive: 0xffffff,
-      emissiveIntensity: 1.4,
-      roughness: 0.15,
-      metalness: 0.10,
-      side: THREE.DoubleSide
+      side: THREE.DoubleSide,
+      toneMapped: false
     });
     this.whiteGlowMats.push(this.doorGlowMat);
 

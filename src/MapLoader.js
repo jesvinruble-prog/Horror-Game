@@ -143,11 +143,12 @@ export class MapLoader {
         child.castShadow = true;
         child.receiveShadow = true;
 
-        // Check if this is the black door for Sector 5 (Cube.008_black_0)
-        if (child.name.includes('Cube.008_black_0')) {
+        // Check if this is the black door for Sector 5 (Cube.008)
+        if (child.name.includes('Cube.008')) {
           const whiteDoorMat = new THREE.MeshBasicMaterial({
             color: 0xffffff,
-            side: THREE.DoubleSide
+            side: THREE.DoubleSide,
+            toneMapped: false // Bypass tone mapping so pure white stays 100% bright white from any distance
           });
           child.material = whiteDoorMat;
           child.castShadow = false; // Don't cast shadow so light shines through unhindered
@@ -194,10 +195,78 @@ export class MapLoader {
       nz: 71
     });
 
-    // 3.5. White volumetric illumination beacon and glowing aura for Sector 5 entrance door
-    this.sector5DoorLight = new THREE.PointLight(0xffffff, 8.5, 35.0);
-    this.sector5DoorLight.position.set(40.38, 7.35, 29.5);
+    // 3.5. White volumetric illumination beacon, glowing aura, and flashlight glare for Sector 5 entrance door
+    // Pure white door leaf panel facing courtyard (guarantees solid bright white door shape at 40.38, 7.25, 29.2)
+    const doorLeafMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      toneMapped: false
+    });
+    const doorLeafGeo = new THREE.PlaneGeometry(1.65, 2.75);
+    const doorLeafMesh = new THREE.Mesh(doorLeafGeo, doorLeafMat);
+    doorLeafMesh.position.set(40.38, 7.25, 29.20);
+    this.mapGroup.add(doorLeafMesh);
+
+    // Radial white glow texture generator for additive light flares
+    const createDoorGlowTexture = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512;
+      canvas.height = 512;
+      const ctx = canvas.getContext('2d');
+      const grad = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
+      grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
+      grad.addColorStop(0.18, 'rgba(255, 255, 255, 1.0)');
+      grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.75)');
+      grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.30)');
+      grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, 512, 512);
+      return new THREE.CanvasTexture(canvas);
+    };
+
+    const doorGlowTex = createDoorGlowTexture();
+
+    // Core bright flare sprite directly over the door
+    const coreGlowMat = new THREE.SpriteMaterial({
+      map: doorGlowTex,
+      color: 0xffffff,
+      transparent: true,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const coreGlowSprite = new THREE.Sprite(coreGlowMat);
+    coreGlowSprite.scale.set(8.5, 10.5, 1.0);
+    coreGlowSprite.position.set(40.38, 7.25, 29.25);
+    this.mapGroup.add(coreGlowSprite);
+
+    // Huge atmospheric halo sprite visible glowing white from afar (spawn point distance!)
+    const haloGlowMat = new THREE.SpriteMaterial({
+      map: doorGlowTex,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.90,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      toneMapped: false
+    });
+    const haloGlowSprite = new THREE.Sprite(haloGlowMat);
+    haloGlowSprite.scale.set(24.0, 28.0, 1.0);
+    haloGlowSprite.position.set(40.38, 7.25, 29.30);
+    this.mapGroup.add(haloGlowSprite);
+
+    // High intensity white PointLight & SpotLight searchlight beam
+    this.sector5DoorLight = new THREE.PointLight(0xffffff, 40.0, 75.0);
+    this.sector5DoorLight.position.set(40.38, 7.25, 29.5);
     this.mapGroup.add(this.sector5DoorLight);
+
+    this.sector5DoorSpot = new THREE.SpotLight(0xffffff, 65.0, 100.0, Math.PI / 2.5, 0.2, 1.0);
+    this.sector5DoorSpot.position.set(40.38, 7.25, 29.5);
+    const spotTarget = new THREE.Object3D();
+    spotTarget.position.set(40.38, 6.46, 75.0); // Facing South across courtyard towards spawn
+    this.mapGroup.add(spotTarget);
+    this.sector5DoorSpot.target = spotTarget;
+    this.mapGroup.add(this.sector5DoorSpot);
 
     // 3.6. Build Sector 5 Interior warehouse out in the abyss (X: 400, Y: 30, Z: 400)
     this.sector5Interior = new Sector5Interior(this.scene, this.colliders);
@@ -1463,7 +1532,10 @@ export class MapLoader {
     }
 
     if (this.sector5DoorLight) {
-      this.sector5DoorLight.intensity = 8.0 + 2.5 * Math.sin(time * 3.2);
+      this.sector5DoorLight.intensity = 35.0 + 8.0 * Math.sin(time * 3.2);
+    }
+    if (this.sector5DoorSpot) {
+      this.sector5DoorSpot.intensity = 55.0 + 10.0 * Math.sin(time * 3.2);
     }
 
     // Update Sector 5 interior warehouse lights and radiation effects
