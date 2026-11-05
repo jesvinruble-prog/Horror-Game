@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Sector5Interior } from './Sector5Interior.js';
 
 export class MapLoader {
   constructor(scene) {
@@ -34,6 +35,12 @@ export class MapLoader {
     // Interactive fusebox reference
     this.fuseboxMesh = null;
     this.reactorBeacon = null;
+
+    // Sector 5 Logistics Depot Entrance Door & Abyss Interior
+    this.sector5Interior = null;
+    this.sector5DoorMesh = null;
+    this.sector5DoorMat = null;
+    this.sector5DoorLight = null;
 
     // Catwalk mesh list for footstep audio determination
     this.catwalkMeshes = new Set();
@@ -136,7 +143,21 @@ export class MapLoader {
         child.castShadow = true;
         child.receiveShadow = true;
 
-        if (child.material) {
+        // Check if this is the black door for Sector 5 (Cube.008_black_0)
+        if (child.name.includes('Cube.008_black_0')) {
+          const whiteDoorMat = new THREE.MeshStandardMaterial({
+            color: 0xffffff,
+            emissive: 0xffffff,
+            emissiveIntensity: 1.5,
+            roughness: 0.15,
+            metalness: 0.1,
+            side: THREE.DoubleSide
+          });
+          child.material = whiteDoorMat;
+          child.castShadow = true;
+          this.sector5DoorMesh = child;
+          this.sector5DoorMat = whiteDoorMat;
+        } else if (child.material) {
           if (Array.isArray(child.material)) {
             child.material.forEach((mat) => this._tunePbrMaterial(mat));
           } else {
@@ -167,14 +188,23 @@ export class MapLoader {
     this.mapGroup.add(safetyFloor);
     this.colliders.push(safetyFloor);
 
-    // 3. PERIMETER SECURITY CONTAINMENT WALLS
-    const wallMat = new THREE.MeshStandardMaterial({
-      color: 0x485260,
-      roughness: 0.85,
-      metalness: 0.2,
-      side: THREE.DoubleSide
+    // 3. PERIMETER SECURITY CONTAINMENT FENCES (snapped flush to map ends with zero gap)
+    this._loadAndPlacePerimeterFences(detectedGrassY, {
+      minX: -77.40,
+      maxX: 76.20,
+      minZ: -128.40,
+      maxZ: 125.20,
+      nx: 43,
+      nz: 71
     });
-    this._createPerimeterWalls(wallMat, wallMat);
+
+    // 3.5. White volumetric illumination beacon and glowing aura for Sector 5 entrance door
+    this.sector5DoorLight = new THREE.PointLight(0xffffff, 1.4, 5.5);
+    this.sector5DoorLight.position.set(40.38, 7.35, 29.5);
+    this.mapGroup.add(this.sector5DoorLight);
+
+    // 3.6. Build Sector 5 Interior warehouse out in the abyss (X: 400, Y: 30, Z: 400)
+    this.sector5Interior = new Sector5Interior(this.scene, this.colliders);
 
     // 4. Atmospheric lighting & beacons
     this._addAtmosphericProps();
@@ -192,9 +222,9 @@ export class MapLoader {
     // Double-sided to eliminate backface-culled see-through faces
     mat.side = THREE.DoubleSide;
 
-    // Enable environment reflections and specular response
+    // Enable environment reflections and specular response with dark shadow preservation
     if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
-      mat.envMapIntensity = 1.0;
+      mat.envMapIntensity = 0.2;
     }
 
     // Preserve texture map colors if present
@@ -559,8 +589,15 @@ export class MapLoader {
     // 8. INDUSTRIAL PIPE NETWORK
     this._createPipes(weatheredMetalMat);
 
-    // 9. PERIMETER SECURITY WALLS (Boundary 260 units)
-    this._createPerimeterWalls(reinforcedConcreteMat, weatheredMetalMat);
+    // 9. PERIMETER SECURITY FENCES (Boundary 260 units)
+    this._loadAndPlacePerimeterFences(2.0, {
+      minX: -125.0,
+      maxX: 125.0,
+      minZ: -125.0,
+      maxZ: 125.0,
+      nx: 70,
+      nz: 70
+    });
 
     // Compute precise player spawn
     this._updatePlayerSpawn();
@@ -722,31 +759,345 @@ export class MapLoader {
     this.mapGroup.add(pipeGroup);
   }
 
-  _createPerimeterWalls(concreteMat, metalMat) {
-    const wallThickness = 6;
-    const wallHeight = 18;
-    const boundary = 132;
-    const wallY = wallHeight / 2 - 3.0; // Spans y = -3.0 up to y = +15.0
+  /**
+   * Deploys the perimeter security fence model (/models/fence.glb) around every side
+   * and corner of the entire map GLB, calculating precise segment sizing and interlocking
+   * 90-degree corner joints.
+   */
+  _loadAndPlacePerimeterFences(groundY = 6.36, config = null) {
+    const minX = config ? config.minX : -77.40;
+    const maxX = config ? config.maxX : 76.20;
+    const minZ = config ? config.minZ : -128.40;
+    const maxZ = config ? config.maxZ : 125.20;
+    const nx = config ? config.nx : 43;
+    const nz = config ? config.nz : 71;
 
-    const northWall = new THREE.Mesh(new THREE.BoxGeometry(270, wallHeight, wallThickness), concreteMat);
-    northWall.position.set(0, wallY, -boundary);
+    const widthX = maxX - minX;
+    const widthZ = maxZ - minZ;
 
-    const southWall = new THREE.Mesh(new THREE.BoxGeometry(270, wallHeight, wallThickness), concreteMat);
-    southWall.position.set(0, wallY, boundary);
+    // Native unscaled fence.glb segment dimensions (X: 3.555, Y: 2.481, Z: 0.363)
+    const NATIVE_LENGTH = 3.555;
+    const segmentLengthX = widthX / nx;
+    const segmentLengthZ = widthZ / nz;
+    // Scale factor to preserve aspect ratio and exact tiling
+    const scaleX = segmentLengthX / NATIVE_LENGTH;
+    const scaleZ = segmentLengthZ / NATIVE_LENGTH;
 
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(wallThickness, wallHeight, 270), concreteMat);
-    eastWall.position.set(boundary, wallY, 0);
+    const totalInstances = (nx * 2) + (nz * 2);
+    const fenceGroup = new THREE.Group();
+    fenceGroup.name = 'PerimeterFenceSystem';
 
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(wallThickness, wallHeight, 270), concreteMat);
-    westWall.position.set(-boundary, wallY, 0);
-
-    const walls = [northWall, southWall, eastWall, westWall];
-    walls.forEach((w) => {
-      w.castShadow = true;
-      w.receiveShadow = true;
-      this.mapGroup.add(w);
-      this.colliders.push(w);
+    // 0. Continuous Reinforced Concrete Foundation Footing / Grade Beam
+    // Bridges any terrain boundary edge variations and eliminates any gaps under or behind the fence
+    const footingMat = new THREE.MeshStandardMaterial({
+      color: 0x333b45,
+      roughness: 0.90,
+      metalness: 0.10
     });
+    const footingDepth = 0.8;
+    const footingWidth = 2.0; // 1m on either side of fence center line
+    const footingY = groundY - 0.35; // Extends from groundY - 0.75 up to groundY + 0.05
+
+    const northFooting = new THREE.Mesh(
+      new THREE.BoxGeometry(widthX + footingWidth * 2, footingDepth, footingWidth),
+      footingMat
+    );
+    northFooting.position.set((minX + maxX) / 2, footingY, minZ);
+    northFooting.receiveShadow = true;
+
+    const southFooting = new THREE.Mesh(
+      new THREE.BoxGeometry(widthX + footingWidth * 2, footingDepth, footingWidth),
+      footingMat
+    );
+    southFooting.position.set((minX + maxX) / 2, footingY, maxZ);
+    southFooting.receiveShadow = true;
+
+    const westFooting = new THREE.Mesh(
+      new THREE.BoxGeometry(footingWidth, footingDepth, widthZ + footingWidth * 2),
+      footingMat
+    );
+    westFooting.position.set(minX, footingY, (minZ + maxZ) / 2);
+    westFooting.receiveShadow = true;
+
+    const eastFooting = new THREE.Mesh(
+      new THREE.BoxGeometry(footingWidth, footingDepth, widthZ + footingWidth * 2),
+      footingMat
+    );
+    eastFooting.position.set(maxX, footingY, (minZ + maxZ) / 2);
+    eastFooting.receiveShadow = true;
+
+    [northFooting, southFooting, westFooting, eastFooting].forEach((f) => {
+      fenceGroup.add(f);
+      this.colliders.push(f);
+    });
+
+    // 1. Calculate transformation matrices for all 4 sides and 4 corners
+    const matrices = [];
+    const dummy = new THREE.Object3D();
+
+    // Side 1: North (Z = minZ) - runs parallel to X from minX to maxX, facing South (+Z)
+    for (let i = 0; i < nx; i++) {
+      const posX = minX + (i + 0.5) * segmentLengthX;
+      dummy.position.set(posX, groundY, minZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(scaleX, scaleX, scaleX);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+    }
+
+    // Side 2: South (Z = maxZ) - runs parallel to X from minX to maxX, facing North (-Z)
+    for (let i = 0; i < nx; i++) {
+      const posX = minX + (i + 0.5) * segmentLengthX;
+      dummy.position.set(posX, groundY, maxZ);
+      dummy.rotation.set(0, Math.PI, 0);
+      dummy.scale.set(scaleX, scaleX, scaleX);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+    }
+
+    // Side 3: West (X = minX) - runs parallel to Z from minZ to maxZ, facing East (+X)
+    for (let j = 0; j < nz; j++) {
+      const posZ = minZ + (j + 0.5) * segmentLengthZ;
+      dummy.position.set(minX, groundY, posZ);
+      dummy.rotation.set(0, Math.PI / 2, 0);
+      dummy.scale.set(scaleZ, scaleZ, scaleZ);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+    }
+
+    // Side 4: East (X = maxX) - runs parallel to Z from minZ to maxZ, facing West (-X)
+    for (let j = 0; j < nz; j++) {
+      const posZ = minZ + (j + 0.5) * segmentLengthZ;
+      dummy.position.set(maxX, groundY, posZ);
+      dummy.rotation.set(0, -Math.PI / 2, 0);
+      dummy.scale.set(scaleZ, scaleZ, scaleZ);
+      dummy.updateMatrix();
+      matrices.push(dummy.matrix.clone());
+    }
+
+    // 2. Corner Reinforcement Posts
+    // Heavy square steel corner posts with hazard yellow caps at the 4 interlocking 90-degree corners
+    const cornerCoords = [
+      { x: minX, z: minZ }, // North-West
+      { x: maxX, z: minZ }, // North-East
+      { x: minX, z: maxZ }, // South-West
+      { x: maxX, z: maxZ }, // South-East
+    ];
+
+    const cornerPostMat = new THREE.MeshStandardMaterial({
+      color: 0x3a424e,
+      roughness: 0.65,
+      metalness: 0.75
+    });
+    const cornerCapMat = new THREE.MeshStandardMaterial({
+      color: 0xffb000,
+      roughness: 0.45,
+      metalness: 0.25
+    });
+
+    cornerCoords.forEach((pt) => {
+      const postGeo = new THREE.BoxGeometry(0.56, 3.2, 0.56);
+      const post = new THREE.Mesh(postGeo, cornerPostMat);
+      post.position.set(pt.x, groundY + 1.6, pt.z);
+      post.castShadow = true;
+      post.receiveShadow = true;
+      fenceGroup.add(post);
+
+      const capGeo = new THREE.BoxGeometry(0.66, 0.14, 0.66);
+      const cap = new THREE.Mesh(capGeo, cornerCapMat);
+      cap.position.set(pt.x, groundY + 3.25, pt.z);
+      cap.castShadow = true;
+      cap.receiveShadow = true;
+      fenceGroup.add(cap);
+    });
+
+    // 3. Invisible Physical Colliders along the 4 perimeter lines
+    const colThickness = 1.2;
+    const colHeight = 12.0;
+
+    const northCol = new THREE.Mesh(
+      new THREE.BoxGeometry(widthX + colThickness, colHeight, colThickness),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    northCol.position.set((minX + maxX) / 2, groundY + colHeight / 2, minZ);
+
+    const southCol = new THREE.Mesh(
+      new THREE.BoxGeometry(widthX + colThickness, colHeight, colThickness),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    southCol.position.set((minX + maxX) / 2, groundY + colHeight / 2, maxZ);
+
+    const westCol = new THREE.Mesh(
+      new THREE.BoxGeometry(colThickness, colHeight, widthZ + colThickness),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    westCol.position.set(minX, groundY + colHeight / 2, (minZ + maxZ) / 2);
+
+    const eastCol = new THREE.Mesh(
+      new THREE.BoxGeometry(colThickness, colHeight, widthZ + colThickness),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    eastCol.position.set(maxX, groundY + colHeight / 2, (minZ + maxZ) / 2);
+
+    const cols = [northCol, southCol, westCol, eastCol];
+    cols.forEach((col) => {
+      this.colliders.push(col);
+      fenceGroup.add(col);
+    });
+
+    // 4. Procedural fallback placeholder while GLB loads
+    const proceduralFence = this._createProceduralFenceInstanced(matrices, totalInstances, NATIVE_LENGTH);
+    fenceGroup.add(proceduralFence);
+    this.mapGroup.add(fenceGroup);
+
+    // 5. Load /models/fence.glb or /fence.glb
+    const loader = new GLTFLoader();
+    const candidateUrls = ['/models/fence.glb', '/fence.glb'];
+
+    const tryLoad = (idx) => {
+      if (idx >= candidateUrls.length) {
+        console.log('Perimeter fence: using procedural fallback.');
+        return;
+      }
+
+      loader.load(
+        candidateUrls[idx],
+        (gltf) => {
+          console.log(`Loaded perimeter fence model from: ${candidateUrls[idx]}`);
+          gltf.scene.updateMatrixWorld(true);
+
+          const subMeshes = [];
+          gltf.scene.traverse((child) => {
+            if (child.isMesh) {
+              // BAKE child.matrixWorld into geometry to normalize the 0.01 FBX scale
+              // This guarantees the geometry has the true 3.55m dimensions instead of 355m raw vertices
+              const bakedGeom = child.geometry.clone();
+              bakedGeom.applyMatrix4(child.matrixWorld);
+              bakedGeom.computeVertexNormals();
+
+              const mat = child.material.clone ? child.material.clone() : child.material;
+              mat.side = THREE.DoubleSide;
+              mat.envMapIntensity = 0.25;
+
+              subMeshes.push({
+                geometry: bakedGeom,
+                material: mat,
+                name: child.name || ''
+              });
+            }
+          });
+
+          if (subMeshes.length > 0) {
+            fenceGroup.remove(proceduralFence);
+
+            subMeshes.forEach((item) => {
+              const isWire = item.name.includes('01_01_0');
+              const inst = new THREE.InstancedMesh(item.geometry, item.material, totalInstances);
+              // Only solid concrete base and metal posts cast shadows to eliminate GPU lag!
+              inst.castShadow = !isWire;
+              inst.receiveShadow = true;
+              for (let k = 0; k < totalInstances; k++) {
+                inst.setMatrixAt(k, matrices[k]);
+              }
+              inst.instanceMatrix.needsUpdate = true;
+              fenceGroup.add(inst);
+            });
+          }
+        },
+        undefined,
+        () => tryLoad(idx + 1)
+      );
+    };
+
+    tryLoad(0);
+  }
+
+  _createProceduralFenceInstanced(matrices, count, segmentLength) {
+    const group = new THREE.Group();
+    group.name = 'ProceduralFencePlaceholder';
+
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0x4a5460,
+      roughness: 0.85,
+      metalness: 0.1
+    });
+
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x6e7888,
+      roughness: 0.45,
+      metalness: 0.75
+    });
+
+    const meshMat = new THREE.MeshStandardMaterial({
+      color: 0x8a96a8,
+      roughness: 0.5,
+      metalness: 0.6,
+      wireframe: true
+    });
+
+    // 1. Concrete base curb
+    const curbGeo = new THREE.BoxGeometry(segmentLength, 0.5, 0.36);
+    const curbInst = new THREE.InstancedMesh(curbGeo, curbMat, count);
+    curbInst.castShadow = true;
+    curbInst.receiveShadow = true;
+
+    // 2. Wire mesh panel (no castShadow for performance)
+    const wireGeo = new THREE.PlaneGeometry(segmentLength, 2.0);
+    const wireInst = new THREE.InstancedMesh(wireGeo, meshMat, count);
+    wireInst.castShadow = false;
+    wireInst.receiveShadow = true;
+
+    // 3. Top metal rail
+    const railGeo = new THREE.CylinderGeometry(0.035, 0.035, segmentLength, 8);
+    railGeo.rotateZ(Math.PI / 2);
+    const railInst = new THREE.InstancedMesh(railGeo, postMat, count);
+    railInst.castShadow = true;
+    railInst.receiveShadow = true;
+
+    const curbDummy = new THREE.Object3D();
+    const wireDummy = new THREE.Object3D();
+    const railDummy = new THREE.Object3D();
+
+    const m = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const rot = new THREE.Quaternion();
+    const scl = new THREE.Vector3();
+
+    for (let i = 0; i < count; i++) {
+      m.copy(matrices[i]);
+      m.decompose(pos, rot, scl);
+
+      // Curb sits at bottom
+      curbDummy.position.set(pos.x, pos.y + 0.25 * scl.y, pos.z);
+      curbDummy.quaternion.copy(rot);
+      curbDummy.scale.copy(scl);
+      curbDummy.updateMatrix();
+      curbInst.setMatrixAt(i, curbDummy.matrix);
+
+      // Wire mesh sits in middle
+      wireDummy.position.set(pos.x, pos.y + 1.5 * scl.y, pos.z);
+      wireDummy.quaternion.copy(rot);
+      wireDummy.scale.copy(scl);
+      wireDummy.updateMatrix();
+      wireInst.setMatrixAt(i, wireDummy.matrix);
+
+      // Rail sits at top
+      railDummy.position.set(pos.x, pos.y + 2.5 * scl.y, pos.z);
+      railDummy.quaternion.copy(rot);
+      railDummy.scale.copy(scl);
+      railDummy.updateMatrix();
+      railInst.setMatrixAt(i, railDummy.matrix);
+    }
+
+    curbInst.instanceMatrix.needsUpdate = true;
+    wireInst.instanceMatrix.needsUpdate = true;
+    railInst.instanceMatrix.needsUpdate = true;
+
+    group.add(curbInst);
+    group.add(wireInst);
+    group.add(railInst);
+
+    return group;
   }
 
   isCatwalkSurface(mesh) {
@@ -928,8 +1279,8 @@ export class MapLoader {
 
     // Curated environmental storytelling positions across the abandoned facility
     const bloodSites = [
-      // === ZONE 1: South Delivery Courtyard (Near Player Spawn & Ambushed Truck) ===
-      { x: 35.0, z: 65.0, scale: 1.8, style: 'fresh', type: 'pool' },     // Initial trauma point near spawn
+      // === ZONE 1: South Delivery Courtyard (Delivery Truck & Courtyard) ===
+      { x: 31.0, z: 60.0, scale: 1.8, style: 'fresh', type: 'pool' },     // Struggle pool beside delivery depot (away from spawn point)
       { x: 30.5, z: 68.2, scale: 2.7, style: 'dark', type: 'drag' },      // Behind delivery truck rear doors (drag mark under chassis)
       { x: 37.8, z: 71.5, scale: 1.4, style: 'fresh', type: 'splatter' },  // Passenger side of delivery truck
       { x: 26.0, z: 61.5, scale: 1.2, style: 'dried', type: 'splatter' },  // Near concrete curb / barrier
@@ -1102,4 +1453,27 @@ export class MapLoader {
     shape.closePath();
     return new THREE.ShapeGeometry(shape);
   }
+
+  /**
+   * Per-frame animation update for environment lights, glowing portals, and Sector 5 interior.
+   * @param {number} delta
+   * @param {number} time
+   */
+  update(delta, time) {
+    // Pulse exterior Sector 5 door white emissive intensity
+    if (this.sector5DoorMat) {
+      const pulse = 1.35 + 0.45 * Math.sin(time * 3.2);
+      this.sector5DoorMat.emissiveIntensity = pulse;
+    }
+
+    if (this.sector5DoorLight) {
+      this.sector5DoorLight.intensity = 1.2 + 0.3 * Math.sin(time * 3.2);
+    }
+
+    // Update Sector 5 interior warehouse lights and radiation effects
+    if (this.sector5Interior) {
+      this.sector5Interior.update(delta, time);
+    }
+  }
 }
+

@@ -20,6 +20,8 @@ class NuclearOpacityGame {
     this.clock = new THREE.Clock();
     this.isBlackout = false;
     this.isFreeCam = false;
+    this.isInsideSector5 = false;
+    this.isTransitioning = false;
 
     // UI elements cache
     this.blocker = document.getElementById('blocker');
@@ -30,6 +32,9 @@ class NuclearOpacityGame {
     this.batteryText = document.querySelector('.battery-text');
     this.cpmText = document.querySelector('.geiger-cpm-text');
     this.geigerBar = document.querySelector('.geiger-level-bar');
+    this.whiteFlashOverlay = document.getElementById('white-flash-overlay');
+    this.doorPrompt = document.getElementById('door-prompt');
+    this.doorPromptText = document.querySelector('.door-prompt-text');
 
     this._initThree();
     this._initSystems();
@@ -76,11 +81,11 @@ class NuclearOpacityGame {
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.20;
+    this.renderer.toneMappingExposure = 1.08;
 
     // Modern color management
     if ('outputColorSpace' in this.renderer) {
@@ -96,16 +101,16 @@ class NuclearOpacityGame {
       // Fallback if RoomEnvironment is not available
     }
 
-    // Baseline ambient night illumination (soft facility security & overcast moonlight)
-    this.ambientLight = new THREE.AmbientLight(0x4a5b74, 0.48);
+    // Baseline ambient night illumination (soft facility security with dark shadows)
+    this.ambientLight = new THREE.AmbientLight(0x141c28, 0.12);
     this.scene.add(this.ambientLight);
 
-    // Hemispherical natural sky-to-ground fill (cool night sky, soft mossy ground bounce)
-    this.hemiLight = new THREE.HemisphereLight(0x647c9d, 0x2e3d32, 0.42);
+    // Hemispherical natural sky-to-ground fill (subtle cool night sky, dark ground bounce)
+    this.hemiLight = new THREE.HemisphereLight(0x222e3d, 0x0c120e, 0.10);
     this.scene.add(this.hemiLight);
 
-    // Directional moonlight for authentic outdoor depth and soft shadows
-    this.moonLight = new THREE.DirectionalLight(0xa8bfe0, 0.55);
+    // Directional moonlight for authentic outdoor silhouettes without washing out flashlight shadows
+    this.moonLight = new THREE.DirectionalLight(0xa0b8d8, 0.28);
     this.moonLight.position.set(40, 80, 50);
     this.moonLight.castShadow = !this.isSoftwareGl;
     if (this.moonLight.castShadow) {
@@ -143,6 +148,7 @@ class NuclearOpacityGame {
       this.audioManager
     );
     this.playerController.resetToSpawn();
+    this.playerController.onInteractPressed = () => this._handleInteraction();
 
     // 4. Flashlight attached to camera
     this.flashlight = new Flashlight(this.camera, this.audioManager);
@@ -250,8 +256,8 @@ class NuclearOpacityGame {
 
   toggleBlackout() {
     this.isBlackout = !this.isBlackout;
-    this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.06;
-    this.hemiLight.intensity = this.isBlackout ? 0.01 : 0.08;
+    this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.12;
+    this.hemiLight.intensity = this.isBlackout ? 0.01 : 0.10;
     this.scene.fog.density = this.isBlackout ? 0.055 : 0.038;
     this.audioManager.toggleBlackoutHum(this.isBlackout);
 
@@ -284,6 +290,132 @@ class NuclearOpacityGame {
     this.playerController.lock();
   }
 
+  /**
+   * Proximity detection for Sector 5 exterior and interior doors.
+   * Prompts user and auto-triggers on physical touch/collision.
+   */
+  _checkDoorProximity() {
+    if (this.isTransitioning || !this.playerController) return;
+
+    const playerPos = this.playerController.position;
+
+    if (!this.isInsideSector5) {
+      // Exterior Door at Sector 5 Courtyard (Cube.008_black_0): X: 40.38, Y: 7.25, Z: 29.16
+      const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
+      const dist = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
+
+      if (dist < 2.8) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) this.doorPromptText.textContent = 'ENTER SECTOR 05 DEPOT';
+        }
+        // If player physically touches the door (< 1.35m) -> auto trigger white screen transition!
+        if (dist < 1.35) {
+          this.triggerWhiteScreenTransition(true);
+        }
+      } else {
+        if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
+          this.doorPrompt.classList.add('hidden');
+        }
+      }
+    } else {
+      // Interior Exit Door at Sector 5 Warehouse: X: 400.0, Y: 31.2, Z: 411.6
+      const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
+      const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
+
+      if (dist < 2.8) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO COURTYARD';
+        }
+        // If player physically touches the interior door (< 1.35m) -> auto trigger return transition!
+        if (dist < 1.35) {
+          this.triggerWhiteScreenTransition(false);
+        }
+      } else {
+        if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
+          this.doorPrompt.classList.add('hidden');
+        }
+      }
+    }
+  }
+
+  /**
+   * Handle interact key [E] press.
+   */
+  _handleInteraction() {
+    if (this.isTransitioning || !this.playerController) return;
+    const playerPos = this.playerController.position;
+
+    if (!this.isInsideSector5) {
+      const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
+      const dist = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
+      if (dist < 3.2) {
+        this.triggerWhiteScreenTransition(true);
+      }
+    } else {
+      const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
+      const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
+      if (dist < 3.2) {
+        this.triggerWhiteScreenTransition(false);
+      }
+    }
+  }
+
+  /**
+   * White Screen Flash Transition:
+   * Flashes screen pure white for exactly 0.2s (200ms) as requested, moves player, and fades in.
+   * @param {boolean} toInterior - True if entering Sector 5, False if exiting to courtyard
+   */
+  triggerWhiteScreenTransition(toInterior) {
+    if (this.isTransitioning) return;
+    this.isTransitioning = true;
+
+    // 1. Play synthesized airlock / door latch sound
+    this.audioManager.playDoorTransition();
+
+    // 2. Hide door prompt
+    if (this.doorPrompt) this.doorPrompt.classList.add('hidden');
+
+    // 3. Flash to solid pure white screen
+    if (this.whiteFlashOverlay) {
+      this.whiteFlashOverlay.classList.add('active');
+    }
+
+    // 4. Hold white screen for 0.2 seconds (200ms)
+    setTimeout(() => {
+      if (toInterior) {
+        this.isInsideSector5 = true;
+        this.playerController.isInsideSector5 = true;
+        const targetPos = this.mapLoader.sector5Interior?.interiorSpawn || new THREE.Vector3(400.0, 30.1, 409.5);
+        this.playerController.teleport(targetPos, 0.0);
+
+        const badge = document.querySelector('.sector-name');
+        if (badge) badge.textContent = 'SECTOR 05 - LOGISTICS DEPOT';
+        console.log('Entered Sector 5 Interior Warehouse at (400, 30, 409.5)');
+      } else {
+        this.isInsideSector5 = false;
+        this.playerController.isInsideSector5 = false;
+        const returnPos = this.mapLoader.sector5Interior?.exteriorReturnPos || new THREE.Vector3(40.38, 6.46, 31.2);
+        this.playerController.teleport(returnPos, Math.PI);
+
+        const badge = document.querySelector('.sector-name');
+        if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
+        console.log('Exited Sector 5 to Courtyard at (40.38, 6.46, 31.2)');
+      }
+
+      // 5. Fade out white screen smoothly
+      setTimeout(() => {
+        if (this.whiteFlashOverlay) {
+          this.whiteFlashOverlay.classList.remove('active');
+        }
+        setTimeout(() => {
+          this.isTransitioning = false;
+        }, 220);
+      }, 40);
+    }, 200);
+  }
+
   _updateHUD(distanceToMonster) {
     // 1. Stamina Bar
     if (this.staminaFill) {
@@ -300,13 +432,31 @@ class NuclearOpacityGame {
       this.batteryText.textContent = `${batteryPct}%`;
     }
 
-    // 3. Geiger Counter CPM Digital Readout & Needle Bar (Safe baseline during test mode)
+    // 3. Geiger Counter CPM Digital Readout & Needle Bar (Dynamically reactive)
     if (this.cpmText && this.geigerBar) {
-      const cpm = 22 + Math.floor(Math.random() * 5);
-      const barPct = 6;
+      let cpm = 22 + Math.floor(Math.random() * 5);
+      let barPct = 6;
+      let isHighRad = false;
+
+      // Elevated radiation detection when near Sector 5 radioactive barrels
+      if (this.isInsideSector5 && this.mapLoader.sector5Interior) {
+        const radDist = this.mapLoader.sector5Interior.getDistanceToRadiationHotspot(this.playerController.position);
+        if (radDist < 7.0) {
+          const intensity = Math.max(0, 1.0 - (radDist / 7.0));
+          cpm = 24 + Math.floor(intensity * 68 + Math.random() * 8);
+          barPct = Math.min(100, Math.round(6 + intensity * 74));
+          isHighRad = cpm > 45;
+
+          // Realistic random Geiger ticks based on proximity
+          if (Math.random() < intensity * 0.40) {
+            this.audioManager.playGeigerClick(radDist);
+          }
+        }
+      }
+
       this.cpmText.textContent = `${cpm.toLocaleString()} CPM`;
       this.geigerBar.style.width = `${barPct}%`;
-      this.cpmText.classList.remove('geiger-danger');
+      this.cpmText.classList.toggle('geiger-danger', isHighRad);
     }
   }
 
@@ -333,6 +483,7 @@ class NuclearOpacityGame {
   _startLoop() {
     const tick = () => {
       const delta = Math.min(this.clock.getDelta(), 0.1);
+      const time = this.clock.getElapsedTime();
 
       // 1. Update Player Controller
       this.playerController.update(delta);
@@ -349,16 +500,24 @@ class NuclearOpacityGame {
         this.mobileControls.update();
       }
 
-      // 4. Blinking red sector alarm beacon
+      // 4. Update Map Loader (animates Sector 5 white door aura and interior warehouse effects)
+      if (this.mapLoader) {
+        this.mapLoader.update(delta, time);
+      }
+
+      // 5. Blinking red sector alarm beacon
       if (this.mapLoader.reactorBeacon) {
-        const beaconPulse = Math.sin(this.clock.getElapsedTime() * 4.0);
+        const beaconPulse = Math.sin(time * 4.0);
         this.mapLoader.reactorBeacon.material.emissiveIntensity = beaconPulse > 0 ? 2.5 : 0.2;
       }
 
-      // 5. Update HUD UI
+      // 6. Check Door Proximity & Trigger
+      this._checkDoorProximity();
+
+      // 7. Update HUD UI
       this._updateHUD(50.0);
 
-      // 5. Render Scene
+      // 8. Render Scene
       this.renderer.render(this.scene, this.camera);
 
       // Loop scheduling: paced afterDraw on software WebGL, rAF on GPU

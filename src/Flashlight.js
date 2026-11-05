@@ -30,25 +30,26 @@ export class Flashlight {
     this.isFlickering = false;
     this.flickerTimer = 0;
 
-    // 1. Primary Tactical SpotLight (Warm Halogen)
-    this.spotLight = new THREE.SpotLight(0xfff2db, 3.5, 42, Math.PI / 6.5, 0.5, 1.2);
+    // 1. Primary Tactical SpotLight (Crisp Halogen with pitch-dark shadows)
+    this.spotLight = new THREE.SpotLight(0xfff5e3, 6.2, 52, Math.PI / 6.2, 0.35, 1.15);
     this.spotLight.position.set(0, 0, -0.15);
     this.spotLight.castShadow = true;
     this.spotLight.shadow.mapSize.width = 1024;
     this.spotLight.shadow.mapSize.height = 1024;
     this.spotLight.shadow.camera.near = 0.1;
-    this.spotLight.shadow.camera.far = 45;
-    this.spotLight.shadow.bias = -0.0005;
+    this.spotLight.shadow.camera.far = 48;
+    this.spotLight.shadow.bias = -0.0001;
+    this.spotLight.shadow.normalBias = 0.02;
 
     // Target for spotlight ahead of camera
     this.spotLightTarget = new THREE.Object3D();
-    this.spotLightTarget.position.set(0, 0, -12);
+    this.spotLightTarget.position.set(0, 0, -14);
     this.viewmodelGroup.add(this.spotLightTarget);
     this.spotLight.target = this.spotLightTarget;
     this.viewmodelGroup.add(this.spotLight);
 
-    // 2. Localized soft spill light (radius 8.0m) illuminating the ground and foreground
-    this.ambientSpill = new THREE.PointLight(0xffecd0, 0.55, 8.0, 1.5);
+    // 2. Minimal localized soft spill light (drastically dimmed so shadows remain deep and dark)
+    this.ambientSpill = new THREE.PointLight(0xffecd0, 0.04, 3.5, 2.0);
     this.ambientSpill.position.set(0, 0, 0.05);
     this.viewmodelGroup.add(this.ambientSpill);
 
@@ -194,8 +195,8 @@ export class Flashlight {
       this.ambientSpill.intensity = 0;
     } else {
       const batteryFactor = Math.max(0.3, this.battery / 100);
-      this.spotLight.intensity = 3.5 * batteryFactor;
-      this.ambientSpill.intensity = 0.55 * batteryFactor;
+      this.spotLight.intensity = 6.2 * batteryFactor;
+      this.ambientSpill.intensity = 0.04 * batteryFactor;
     }
   }
 

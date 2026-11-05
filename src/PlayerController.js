@@ -39,6 +39,7 @@ export class PlayerController {
       right: false,
       sprint: false,
       crouch: false,
+      interact: false,
     };
 
     // Stamina system (0 to 100)
@@ -54,6 +55,8 @@ export class PlayerController {
     this.isCrouched = false;
     this.isMoving = false;
     this.isFreeCam = false;
+    this.isInsideSector5 = false;
+    this.onInteractPressed = null;
 
     // Footstep distance tracker
     this.footstepDistance = 0.0;
@@ -119,6 +122,12 @@ export class PlayerController {
         const crosshair = document.getElementById('crosshair');
         if (crosshair) crosshair.classList.toggle('crouched', this.isCrouched);
         break;
+      case 'KeyE':
+        this.keys.interact = true;
+        if (this.onInteractPressed) {
+          this.onInteractPressed();
+        }
+        break;
     }
   }
 
@@ -143,6 +152,9 @@ export class PlayerController {
       case 'ShiftLeft':
       case 'ShiftRight':
         this.keys.sprint = false;
+        break;
+      case 'KeyE':
+        this.keys.interact = false;
         break;
     }
   }
@@ -327,9 +339,19 @@ export class PlayerController {
         this.position.z = nextZ;
       }
 
-      // Soft clamp within facility boundary
-      this.position.x = Math.max(-122, Math.min(122, this.position.x));
-      this.position.z = Math.max(-122, Math.min(122, this.position.z));
+      if (this.isInsideSector5) {
+        // Soft clamp within Sector 5 interior warehouse walls: X: [392.2, 407.8], Z: [389.2, 410.8]
+        this.position.x = Math.max(392.2, Math.min(407.8, this.position.x));
+        this.position.z = Math.max(389.2, Math.min(410.8, this.position.z));
+      } else {
+        // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
+        const minX = this.mapLoader?.usingFallback ? -122 : -76.6;
+        const maxX = this.mapLoader?.usingFallback ? 122 : 75.4;
+        const minZ = this.mapLoader?.usingFallback ? -122 : -127.6;
+        const maxZ = this.mapLoader?.usingFallback ? 122 : 124.4;
+        this.position.x = Math.max(minX, Math.min(maxX, this.position.x));
+        this.position.z = Math.max(minZ, Math.min(maxZ, this.position.z));
+      }
 
       // Accumulate distance for footstep audio
       const distStep = Math.hypot(moveX, moveZ);
@@ -357,13 +379,15 @@ export class PlayerController {
         // Smoothly snap player elevation
         this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 16, delta);
       } else {
-        // Fallback to map spawn ground Y
-        this.position.y = THREE.MathUtils.damp(this.position.y, this.mapLoader.playerSpawn.y, 8, delta);
+        // Fallback to ground Y
+        const fallbackY = this.isInsideSector5 ? 30.1 : this.mapLoader.playerSpawn.y;
+        this.position.y = THREE.MathUtils.damp(this.position.y, fallbackY, 8, delta);
       }
 
       // Safety guard against falling under the map
-      if (this.position.y < this.mapLoader.playerSpawn.y - 5.0) {
-        this.position.y = this.mapLoader.playerSpawn.y;
+      const safetyMinY = this.isInsideSector5 ? 25.0 : (this.mapLoader.playerSpawn.y - 5.0);
+      if (this.position.y < safetyMinY) {
+        this.position.y = this.isInsideSector5 ? 30.1 : this.mapLoader.playerSpawn.y;
       }
 
       this.camera.position.set(
@@ -438,6 +462,24 @@ export class PlayerController {
     this.isCrouched = false;
     this.targetEyeHeight = this.STANDING_HEIGHT;
     this.currentEyeHeight = this.STANDING_HEIGHT;
+  }
+
+  /**
+   * Instantly teleports player to a specific position and facing orientation.
+   * @param {THREE.Vector3} targetPos
+   * @param {number|null} [yaw=null]
+   * @param {number} [pitch=0]
+   */
+  teleport(targetPos, yaw = null, pitch = 0) {
+    this.position.copy(targetPos);
+    if (yaw !== null) this.yaw = yaw;
+    this.pitch = pitch;
+    this._updateCameraRotation();
+    this.camera.position.set(
+      this.position.x,
+      this.position.y + this.currentEyeHeight,
+      this.position.z
+    );
   }
 
   /**

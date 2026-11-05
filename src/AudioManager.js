@@ -394,4 +394,53 @@ export class AudioManager {
     osc.start(now);
     osc.stop(now + 2.0);
   }
+
+  /**
+   * Heavy industrial airlock / door transition sound.
+   * Plays hydraulic depressurization whoosh and heavy steel latch impact.
+   */
+  playDoorTransition() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Hydraulic depressurization hiss
+    const noiseBuffer = this._createWhiteNoiseBuffer(0.35);
+    if (noiseBuffer) {
+      const noiseSrc = this.ctx.createBufferSource();
+      noiseSrc.buffer = noiseBuffer;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(1400, now);
+      filter.frequency.exponentialRampToValueAtTime(300, now + 0.35);
+
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(0.22, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+      noiseSrc.connect(filter);
+      filter.connect(gain);
+      gain.connect(this.masterGain);
+
+      noiseSrc.start(now);
+      noiseSrc.stop(now + 0.35);
+    }
+
+    // 2. Heavy steel latch clunk
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(35, now + 0.18);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.35, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 0.18);
+  }
 }
+
