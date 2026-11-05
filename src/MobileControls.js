@@ -120,10 +120,6 @@ export class MobileControls {
 
       <!-- RIGHT CAMERA LOOK TOUCHPAD AREA -->
       <div id="touch-look-zone" class="touch-look-zone">
-        <div class="look-zone-bracket top-left"></div>
-        <div class="look-zone-bracket top-right"></div>
-        <div class="look-zone-bracket bottom-left"></div>
-        <div class="look-zone-bracket bottom-right"></div>
         <div class="look-watermark">
           <span class="sensor-icon">☢</span> SENSOR AIM / SWIPE TRACKPAD
         </div>
