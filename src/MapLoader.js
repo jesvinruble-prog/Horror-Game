@@ -145,16 +145,12 @@ export class MapLoader {
 
         // Check if this is the black door for Sector 5 (Cube.008_black_0)
         if (child.name.includes('Cube.008_black_0')) {
-          const whiteDoorMat = new THREE.MeshStandardMaterial({
+          const whiteDoorMat = new THREE.MeshBasicMaterial({
             color: 0xffffff,
-            emissive: 0xffffff,
-            emissiveIntensity: 1.5,
-            roughness: 0.15,
-            metalness: 0.1,
             side: THREE.DoubleSide
           });
           child.material = whiteDoorMat;
-          child.castShadow = true;
+          child.castShadow = false; // Don't cast shadow so light shines through unhindered
           this.sector5DoorMesh = child;
           this.sector5DoorMat = whiteDoorMat;
         } else if (child.material) {
@@ -199,7 +195,7 @@ export class MapLoader {
     });
 
     // 3.5. White volumetric illumination beacon and glowing aura for Sector 5 entrance door
-    this.sector5DoorLight = new THREE.PointLight(0xffffff, 1.4, 5.5);
+    this.sector5DoorLight = new THREE.PointLight(0xffffff, 8.5, 35.0);
     this.sector5DoorLight.position.set(40.38, 7.35, 29.5);
     this.mapGroup.add(this.sector5DoorLight);
 
@@ -1462,12 +1458,12 @@ export class MapLoader {
   update(delta, time) {
     // Pulse exterior Sector 5 door white emissive intensity
     if (this.sector5DoorMat) {
-      const pulse = 1.35 + 0.45 * Math.sin(time * 3.2);
+      const pulse = 3.2 + 1.2 * Math.sin(time * 3.2);
       this.sector5DoorMat.emissiveIntensity = pulse;
     }
 
     if (this.sector5DoorLight) {
-      this.sector5DoorLight.intensity = 1.2 + 0.3 * Math.sin(time * 3.2);
+      this.sector5DoorLight.intensity = 8.0 + 2.5 * Math.sin(time * 3.2);
     }
 
     // Update Sector 5 interior warehouse lights and radiation effects

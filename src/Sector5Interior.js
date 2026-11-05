@@ -52,7 +52,6 @@ export class Sector5Interior {
     this._buildInteriorExitDoor();
     this._buildPalletRacks();
     this._buildRadioactiveBarrelStaging();
-    this._buildLogisticsOffice();
     this._buildCeilingTrussesAndLighting();
     this._buildNorthBlastDoor();
 
@@ -60,18 +59,18 @@ export class Sector5Interior {
   }
 
   _buildMaterials() {
-    // 1. Reinforced concrete floor with grit
+    // 1. Reinforced concrete floor with grit (off-white)
     this.floorMat = new THREE.MeshStandardMaterial({
-      color: 0x333a44,
+      color: 0xf0eee9,
       roughness: 0.85,
-      metalness: 0.15,
+      metalness: 0.05,
     });
 
-    // 2. Concrete lower wainscot wall
+    // 2. Concrete lower wainscot wall (off-white)
     this.wallConcreteMat = new THREE.MeshStandardMaterial({
-      color: 0x242a32,
+      color: 0xefede8,
       roughness: 0.90,
-      metalness: 0.10,
+      metalness: 0.05,
     });
 
     // 3. Corrugated steel upper wall cladding
@@ -547,12 +546,6 @@ export class Sector5Interior {
     this.radBarrelLight = new THREE.PointLight(0x44ff55, 1.2, 7.0);
     this.radBarrelLight.position.set(0.5, 1.2, -0.4);
     radGroup.add(this.radBarrelLight);
-
-    // Radiation warning metal placard
-    const placardGeo = new THREE.BoxGeometry(0.8, 0.6, 0.04);
-    const placard = new THREE.Mesh(placardGeo, this.hazardMat);
-    placard.position.set(-2.0, 1.8, -2.15);
-    radGroup.add(placard);
 
     this.group.add(radGroup);
 
