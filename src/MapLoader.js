@@ -142,18 +142,23 @@ export class MapLoader {
       if (child.isMesh) {
         child.castShadow = true;
         child.receiveShadow = true;
+        child.frustumCulled = true;
+        if (child.geometry) {
+          if (!child.geometry.boundingSphere) child.geometry.computeBoundingSphere();
+          if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+        }
 
         // Check if this is the black door for Sector 5 (Cube.008)
         if (child.name.includes('Cube.008')) {
-          const whiteDoorMat = new THREE.MeshBasicMaterial({
-            color: 0xffffff,
+          const cleanDoorMat = new THREE.MeshBasicMaterial({
+            color: 0xf5f5f5,
             side: THREE.DoubleSide,
-            toneMapped: false // Bypass tone mapping so pure white stays 100% bright white from any distance
+            toneMapped: false
           });
-          child.material = whiteDoorMat;
-          child.castShadow = false; // Don't cast shadow so light shines through unhindered
+          child.material = cleanDoorMat;
+          child.castShadow = false;
           this.sector5DoorMesh = child;
-          this.sector5DoorMat = whiteDoorMat;
+          this.sector5DoorMat = cleanDoorMat;
         } else if (child.material) {
           if (Array.isArray(child.material)) {
             child.material.forEach((mat) => this._tunePbrMaterial(mat));
@@ -195,78 +200,76 @@ export class MapLoader {
       nz: 71
     });
 
-    // 3.5. White volumetric illumination beacon, glowing aura, and flashlight glare for Sector 5 entrance door
-    // Pure white door leaf panel facing courtyard (guarantees solid bright white door shape at 40.38, 7.25, 29.2)
+    // 3.5. Sector 5 Architectural Security Entrance Portal
+    // User request: remove the ugly billboard white glow that follows the flashlight, make the door clean and crisp.
+    const doorPortalGroup = new THREE.Group();
+    doorPortalGroup.name = 'Sector5ExteriorDoorPortal';
+    doorPortalGroup.position.set(40.38, 7.25, 29.20);
+
+    // Architectural Door Leaf: Clean solid white entrance portal (anchored to building facade, zero billboards)
     const doorLeafMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff,
+      color: 0xfafafa,
       side: THREE.DoubleSide,
       toneMapped: false
     });
-    const doorLeafGeo = new THREE.PlaneGeometry(1.65, 2.75);
+    const doorLeafGeo = new THREE.PlaneGeometry(1.60, 2.70);
     const doorLeafMesh = new THREE.Mesh(doorLeafGeo, doorLeafMat);
-    doorLeafMesh.position.set(40.38, 7.25, 29.20);
-    this.mapGroup.add(doorLeafMesh);
+    doorLeafMesh.position.set(0, 0, 0.01);
+    doorPortalGroup.add(doorLeafMesh);
 
-    // Radial white glow texture generator for additive light flares
-    const createDoorGlowTexture = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width = 512;
-      canvas.height = 512;
-      const ctx = canvas.getContext('2d');
-      const grad = ctx.createRadialGradient(256, 256, 0, 256, 256, 256);
-      grad.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
-      grad.addColorStop(0.18, 'rgba(255, 255, 255, 1.0)');
-      grad.addColorStop(0.45, 'rgba(255, 255, 255, 0.75)');
-      grad.addColorStop(0.75, 'rgba(255, 255, 255, 0.30)');
-      grad.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
-      ctx.fillStyle = grad;
-      ctx.fillRect(0, 0, 512, 512);
-      return new THREE.CanvasTexture(canvas);
-    };
-
-    const doorGlowTex = createDoorGlowTexture();
-
-    // Core bright flare sprite directly over the door
-    const coreGlowMat = new THREE.SpriteMaterial({
-      map: doorGlowTex,
-      color: 0xffffff,
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false
+    // Industrial Dark Steel Door Frame Trim (header + side jambs + threshold)
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x181c22,
+      roughness: 0.60,
+      metalness: 0.70
     });
-    const coreGlowSprite = new THREE.Sprite(coreGlowMat);
-    coreGlowSprite.scale.set(8.5, 10.5, 1.0);
-    coreGlowSprite.position.set(40.38, 7.25, 29.25);
-    this.mapGroup.add(coreGlowSprite);
+    // Top header
+    const topFrame = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.16, 0.22), frameMat);
+    topFrame.position.set(0, 1.43, 0.10);
+    doorPortalGroup.add(topFrame);
 
-    // Huge atmospheric halo sprite visible glowing white from afar (spawn point distance!)
-    const haloGlowMat = new THREE.SpriteMaterial({
-      map: doorGlowTex,
-      color: 0xffffff,
-      transparent: true,
-      opacity: 0.90,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      toneMapped: false
+    // Left jamb
+    const leftFrame = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.70, 0.22), frameMat);
+    leftFrame.position.set(-0.875, 0, 0.10);
+    doorPortalGroup.add(leftFrame);
+
+    // Right jamb
+    const rightFrame = new THREE.Mesh(new THREE.BoxGeometry(0.15, 2.70, 0.22), frameMat);
+    rightFrame.position.set(0.875, 0, 0.10);
+    doorPortalGroup.add(rightFrame);
+
+    // Concrete Door Threshold Step
+    const stepMat = new THREE.MeshStandardMaterial({
+      color: 0x424850,
+      roughness: 0.90,
+      metalness: 0.05
     });
-    const haloGlowSprite = new THREE.Sprite(haloGlowMat);
-    haloGlowSprite.scale.set(24.0, 28.0, 1.0);
-    haloGlowSprite.position.set(40.38, 7.25, 29.30);
-    this.mapGroup.add(haloGlowSprite);
+    const stepMesh = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.14, 0.65), stepMat);
+    stepMesh.position.set(0, -1.35, 0.32);
+    doorPortalGroup.add(stepMesh);
+    this.colliders.push(stepMesh);
 
-    // High intensity white PointLight & SpotLight searchlight beam
-    this.sector5DoorLight = new THREE.PointLight(0xffffff, 40.0, 75.0);
-    this.sector5DoorLight.position.set(40.38, 7.25, 29.5);
-    this.mapGroup.add(this.sector5DoorLight);
+    // Industrial Bulkhead Luminaire Fixture above door (casts soft warm-white ground pool)
+    const luminaireHousing = new THREE.Mesh(
+      new THREE.BoxGeometry(0.50, 0.14, 0.25),
+      new THREE.MeshStandardMaterial({ color: 0x242830, roughness: 0.5, metalness: 0.8 })
+    );
+    luminaireHousing.position.set(0, 1.62, 0.22);
+    doorPortalGroup.add(luminaireHousing);
 
-    this.sector5DoorSpot = new THREE.SpotLight(0xffffff, 65.0, 100.0, Math.PI / 2.5, 0.2, 1.0);
-    this.sector5DoorSpot.position.set(40.38, 7.25, 29.5);
-    const spotTarget = new THREE.Object3D();
-    spotTarget.position.set(40.38, 6.46, 75.0); // Facing South across courtyard towards spawn
-    this.mapGroup.add(spotTarget);
-    this.sector5DoorSpot.target = spotTarget;
-    this.mapGroup.add(this.sector5DoorSpot);
+    const luminaireLens = new THREE.Mesh(
+      new THREE.BoxGeometry(0.42, 0.04, 0.18),
+      new THREE.MeshBasicMaterial({ color: 0xffffff })
+    );
+    luminaireLens.position.set(0, 1.55, 0.22);
+    doorPortalGroup.add(luminaireLens);
+
+    // Local, gentle doorway light (fixed in world space, does NOT wash out scene or follow camera)
+    this.sector5DoorLight = new THREE.PointLight(0xf2f6ff, 1.2, 5.5);
+    this.sector5DoorLight.position.set(0, 1.45, 0.45);
+    doorPortalGroup.add(this.sector5DoorLight);
+
+    this.mapGroup.add(doorPortalGroup);
 
     // 3.6. Build Sector 5 Interior warehouse out in the abyss (X: 400, Y: 30, Z: 400)
     this.sector5Interior = new Sector5Interior(this.scene, this.colliders);
@@ -1061,10 +1064,12 @@ export class MapLoader {
               // Only solid concrete base and metal posts cast shadows to eliminate GPU lag!
               inst.castShadow = !isWire;
               inst.receiveShadow = true;
+              inst.frustumCulled = true;
               for (let k = 0; k < totalInstances; k++) {
                 inst.setMatrixAt(k, matrices[k]);
               }
               inst.instanceMatrix.needsUpdate = true;
+              inst.computeBoundingSphere();
               fenceGroup.add(inst);
             });
           }
@@ -1525,17 +1530,9 @@ export class MapLoader {
    * @param {number} time
    */
   update(delta, time) {
-    // Pulse exterior Sector 5 door white emissive intensity
-    if (this.sector5DoorMat) {
-      const pulse = 3.2 + 1.2 * Math.sin(time * 3.2);
-      this.sector5DoorMat.emissiveIntensity = pulse;
-    }
-
+    // Keep exterior Sector 5 doorway illumination clean, static and grounded
     if (this.sector5DoorLight) {
-      this.sector5DoorLight.intensity = 35.0 + 8.0 * Math.sin(time * 3.2);
-    }
-    if (this.sector5DoorSpot) {
-      this.sector5DoorSpot.intensity = 55.0 + 10.0 * Math.sin(time * 3.2);
+      this.sector5DoorLight.intensity = 1.2;
     }
 
     // Update Sector 5 interior warehouse lights and radiation effects

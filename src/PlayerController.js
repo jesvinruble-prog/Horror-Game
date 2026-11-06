@@ -78,6 +78,8 @@ export class PlayerController {
   }
 
   _bindEvents() {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
     // Keyboard listeners
     window.addEventListener('keydown', (e) => this._onKeyDown(e));
     window.addEventListener('keyup', (e) => this._onKeyUp(e));
@@ -340,8 +342,11 @@ export class PlayerController {
       }
 
       if (this.isInsideSector5) {
-        // Soft clamp within Sector 5 interior warehouse walls: X: [392.2, 407.8], Z: [389.2, 410.8]
-        this.position.x = Math.max(392.2, Math.min(407.8, this.position.x));
+        // Warehouse boundary clamp: X: [392.2, 407.8], Z: [389.2, 410.8]
+        // Along the pallet rack Z span [391.5, 408.5], clamp X at 405.05 so player stops flush at the front edge
+        const inRackZ = this.position.z >= 391.5 && this.position.z <= 408.5;
+        const maxX = inRackZ ? 405.05 : 407.8;
+        this.position.x = Math.max(392.2, Math.min(maxX, this.position.x));
         this.position.z = Math.max(389.2, Math.min(410.8, this.position.z));
       } else {
         // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
@@ -405,35 +410,79 @@ export class PlayerController {
    * @returns {boolean}
    */
   _checkCollision(targetX, targetZ) {
+    const radius = 0.45; // Player body collision radius
+
+    // 1. Direct solid volumetric hitboxes when inside Sector 5 interior
+    if (this.isInsideSector5) {
+      // a) Pallet Racks Entire Structure Hitbox (along East wall)
+      // The rack structure spans X from 405.5 to 407.5 and Z from 391.8 to 408.2
+      const rackMinX = 405.5 - radius;
+      const rackMaxX = 407.8;
+      const rackMinZ = 391.8 - radius;
+      const rackMaxZ = 408.2 + radius;
+
+      if (targetX >= rackMinX && targetX <= rackMaxX && targetZ >= rackMinZ && targetZ <= rackMaxZ) {
+        return true; // Solid collision with pallet rack!
+      }
+
+      // b) Radioactive Waste Drum Staging Bund Hitbox (near rear)
+      // Bund center at (403.5, 392.0), width 5.2 (X: [400.9, 406.1]), depth 4.4 (Z: [389.8, 394.2])
+      const radMinX = 400.9 - radius;
+      const radMaxX = 406.1 + radius;
+      const radMinZ = 389.8 - radius;
+      const radMaxZ = 394.2 + radius;
+
+      if (targetX >= radMinX && targetX <= radMaxX && targetZ >= radMinZ && targetZ <= radMaxZ) {
+        return true; // Collision with radioactive staging bund & barrels!
+      }
+
+      // c) Logistics Office Booth Partition Walls
+      // Office booth center (393.8, 395.5), width 4.2 (X: [391.7, 395.9]), length 5.0 (Z: [393.0, 398.0])
+      const officeMinX = 391.7 - radius;
+      const officeMaxX = 395.9 + radius;
+      const officeMinZ = 393.0 - radius;
+      const officeMaxZ = 398.0 + radius;
+      if (targetX >= officeMinX && targetX <= officeMaxX && targetZ >= officeMinZ && targetZ <= officeMaxZ) {
+        const isDoorway = targetX >= 392.8 && targetX <= 394.4 && targetZ >= 397.4;
+        if (!isDoorway) {
+          return true; // Collision with office partition walls!
+        }
+      }
+    }
+
     if (!this.mapLoader || !this.mapLoader.colliders || this.mapLoader.colliders.length === 0) {
       return false;
     }
 
-    const radius = 0.45; // Player body collision radius
-    const checkHeight = 1.0; 
-    const origin = new THREE.Vector3(this.position.x, this.position.y + checkHeight, this.position.z);
-    const targetPos = new THREE.Vector3(targetX, this.position.y + checkHeight, targetZ);
-    const dir = new THREE.Vector3().subVectors(targetPos, origin);
-    const dist = dir.length();
+    // 2. Multi-elevation raycast checks against 3D mesh colliders
+    const probeHeights = [0.4, 1.1];
+    for (let i = 0; i < probeHeights.length; i++) {
+      const checkHeight = probeHeights[i];
+      const origin = new THREE.Vector3(this.position.x, this.position.y + checkHeight, this.position.z);
+      const targetPos = new THREE.Vector3(targetX, this.position.y + checkHeight, targetZ);
+      const dir = new THREE.Vector3().subVectors(targetPos, origin);
+      const dist = dir.length();
 
-    if (dist < 0.0001) return false;
-    const maxDist = radius + dist;
-    dir.normalize();
+      if (dist < 0.0001) continue;
+      const maxDist = radius + dist;
+      dir.normalize();
 
-    const raycaster = new THREE.Raycaster(origin, dir, 0, maxDist);
-    const intersects = raycaster.intersectObjects(this.mapLoader.colliders, true);
+      const raycaster = new THREE.Raycaster(origin, dir, 0, maxDist);
+      const intersects = raycaster.intersectObjects(this.mapLoader.colliders, true);
 
-    for (const hit of intersects) {
-      if (hit.distance < maxDist) {
-        // Ignore horizontal floors/ground planes
-        if (hit.face && hit.face.normal) {
-          if (hit.face.normal.y > 0.6) {
-            continue;
+      for (const hit of intersects) {
+        if (hit.distance < maxDist) {
+          // Ignore horizontal floors/ground planes
+          if (hit.face && hit.face.normal) {
+            if (hit.face.normal.y > 0.6) {
+              continue;
+            }
           }
+          return true; // Wall or obstacle collision detected
         }
-        return true; // Wall or obstacle collision detected
       }
     }
+
     return false;
   }
 

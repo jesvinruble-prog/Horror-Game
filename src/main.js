@@ -11,6 +11,8 @@ import { MapLoader } from './MapLoader.js';
 import { PlayerController } from './PlayerController.js';
 import { Flashlight } from './Flashlight.js';
 import { MobileControls } from './MobileControls.js';
+import { MonsterController } from './MonsterController.js';
+import { CullingSystem } from './CullingSystem.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -22,6 +24,8 @@ class NuclearOpacityGame {
     this.isFreeCam = false;
     this.isInsideSector5 = false;
     this.isTransitioning = false;
+    this.monsterController = null;
+    this.cullingSystem = null;
 
     // UI elements cache
     this.blocker = document.getElementById('blocker');
@@ -32,6 +36,7 @@ class NuclearOpacityGame {
     this.batteryText = document.querySelector('.battery-text');
     this.cpmText = document.querySelector('.geiger-cpm-text');
     this.geigerBar = document.querySelector('.geiger-level-bar');
+    this.coordText = document.querySelector('.coord-text');
     this.whiteFlashOverlay = document.getElementById('white-flash-overlay');
     this.doorPrompt = document.getElementById('door-prompt');
     this.doorPromptText = document.querySelector('.door-prompt-text');
@@ -74,16 +79,22 @@ class NuclearOpacityGame {
     );
     this.scene.add(this.camera);
 
-    // WebGL Renderer setup
+    // Initialize Frustum & Occlusion Culling System
+    this.cullingSystem = new CullingSystem(this.camera);
+    this.isMobileOrTablet = this.cullingSystem.isMobileOrTablet;
+
+    // WebGL Renderer setup with mobile/tablet optimization
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
-      antialias: !this.isSoftwareGl,
+      antialias: !this.isSoftwareGl && !this.isMobileOrTablet,
       powerPreference: 'high-performance',
     });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
-    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 1.5));
+    // On mobile & tablets, clamp DPR to 1.15 to avoid thermal throttling and severe frame lag
+    const maxDpr = this.isMobileOrTablet ? 1.15 : 1.35;
+    this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, maxDpr));
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = this.isMobileOrTablet ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
 
@@ -114,8 +125,9 @@ class NuclearOpacityGame {
     this.moonLight.position.set(40, 80, 50);
     this.moonLight.castShadow = !this.isSoftwareGl;
     if (this.moonLight.castShadow) {
-      this.moonLight.shadow.mapSize.width = 1024;
-      this.moonLight.shadow.mapSize.height = 1024;
+      const shadowRes = this.isMobileOrTablet ? 512 : 1024;
+      this.moonLight.shadow.mapSize.width = shadowRes;
+      this.moonLight.shadow.mapSize.height = shadowRes;
       this.moonLight.shadow.camera.near = 10;
       this.moonLight.shadow.camera.far = 220;
       const d = 110;
@@ -138,6 +150,12 @@ class NuclearOpacityGame {
       if (this.playerController) {
         this.playerController.resetToSpawn();
       }
+      if (this.cullingSystem) {
+        this.cullingSystem.enableMeshFrustumCulling(this.mapLoader.mapGroup);
+        if (this.mapLoader.sector5Interior) {
+          this.cullingSystem.enableMeshFrustumCulling(this.mapLoader.sector5Interior.group);
+        }
+      }
     });
 
     // 3. Player Controller
@@ -156,6 +174,15 @@ class NuclearOpacityGame {
     // 5. Mobile & Tablet tactical virtual controls (Touch devices only)
     this.mobileControls = new MobileControls(this);
     this.isTouchDevice = this.mobileControls.isTouch;
+
+    // 6. Monster Controller (The Human Deer)
+    this.monsterController = new MonsterController(this.scene, this.mapLoader.monsterSpawn);
+    if (this.cullingSystem && this.monsterController.monsterGroup) {
+      this.cullingSystem.registerOccludable('monster', this.monsterController.monsterGroup, {
+        radius: 2.2,
+        sector: 'any'
+      });
+    }
   }
 
   _initEventListeners() {
@@ -404,6 +431,17 @@ class NuclearOpacityGame {
         console.log('Exited Sector 5 to Courtyard at (40.38, 6.46, 31.2)');
       }
 
+      // Enforce immediate sector portal occlusion culling
+      if (this.cullingSystem) {
+        this.cullingSystem.update({
+          isInsideSector5: this.isInsideSector5,
+          mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
+          sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
+          monsterController: this.monsterController,
+          colliders: this.mapLoader ? this.mapLoader.colliders : []
+        });
+      }
+
       // 5. Fade out white screen smoothly
       setTimeout(() => {
         if (this.whiteFlashOverlay) {
@@ -422,6 +460,12 @@ class NuclearOpacityGame {
       const staminaPct = Math.max(0, Math.min(100, this.playerController.stamina));
       this.staminaFill.style.width = `${staminaPct}%`;
       this.staminaFill.classList.toggle('exhausted', this.playerController.isExhausted);
+    }
+
+    // 1.5. Coordinate Display
+    if (this.coordText) {
+      const pos = this.playerController.position;
+      this.coordText.textContent = `${pos.x.toFixed(1)}, ${pos.y.toFixed(1)}, ${pos.z.toFixed(1)}`;
     }
 
     // 2. Flashlight Battery
@@ -500,22 +544,49 @@ class NuclearOpacityGame {
         this.mobileControls.update();
       }
 
-      // 4. Update Map Loader (animates Sector 5 white door aura and interior warehouse effects)
+      // 4. Update Map Loader
       if (this.mapLoader) {
         this.mapLoader.update(delta, time);
       }
 
-      // 5. Blinking red sector alarm beacon
-      if (this.mapLoader.reactorBeacon) {
+      // 5. Update Monster Controller (The Human Deer prowling the facility)
+      let distToMonster = 999.0;
+      if (this.monsterController) {
+        distToMonster = this.monsterController.getDistanceTo(this.playerController.position);
+        const isFlashlightOn = this.flashlight && this.flashlight.isOn;
+        let isShiningOnMonster = false;
+        if (isFlashlightOn && distToMonster < 40.0) {
+          const toMonster = new THREE.Vector3().subVectors(this.monsterController.monsterGroup.position, this.camera.position).normalize();
+          const camDir = new THREE.Vector3();
+          this.camera.getWorldDirection(camDir);
+          isShiningOnMonster = camDir.dot(toMonster) > 0.82;
+        }
+        this.monsterController.update(delta, this.playerController.position, isShiningOnMonster);
+      }
+
+      // 5.5. Automated Frustum & Line-Of-Sight Occlusion Culling
+      // Automatically hides objects outside camera FOV or blocked behind solid walls/doors
+      if (this.cullingSystem) {
+        this.cullingSystem.update({
+          isInsideSector5: this.isInsideSector5,
+          mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
+          sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
+          monsterController: this.monsterController,
+          colliders: this.mapLoader ? this.mapLoader.colliders : []
+        });
+      }
+
+      // 6. Blinking red sector alarm beacon
+      if (this.mapLoader && this.mapLoader.reactorBeacon) {
         const beaconPulse = Math.sin(time * 4.0);
         this.mapLoader.reactorBeacon.material.emissiveIntensity = beaconPulse > 0 ? 2.5 : 0.2;
       }
 
-      // 6. Check Door Proximity & Trigger
+      // 7. Check Door Proximity & Trigger
       this._checkDoorProximity();
 
-      // 7. Update HUD UI
-      this._updateHUD(50.0);
+      // 8. Update HUD UI
+      this._updateHUD(distToMonster);
 
       // 8. Render Scene
       this.renderer.render(this.scene, this.camera);

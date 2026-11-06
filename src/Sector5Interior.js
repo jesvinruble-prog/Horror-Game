@@ -55,6 +55,30 @@ export class Sector5Interior {
     this._buildCeilingTrussesAndLighting();
     this._buildNorthBlastDoor();
 
+    // Ensure all meshes have hardware frustum culling and bounding spheres computed
+    this.group.traverse((child) => {
+      if (child.isMesh) {
+        child.frustumCulled = true;
+        if (child.geometry) {
+          if (!child.geometry.boundingSphere) child.geometry.computeBoundingSphere();
+          if (!child.geometry.boundingBox) child.geometry.computeBoundingBox();
+        }
+      }
+    });
+
+    // Cache World AABB bounding box for the Pallet Racking structure
+    // Group at (400, 30, 400), rackGroup at (6.4, 0, 0)
+    // X extends [405.5, 407.3], Z extends [391.8, 408.2], Y extends [30.0, 36.5]
+    this.palletRackBounds = new THREE.Box3(
+      new THREE.Vector3(405.5, 30.0, 391.8),
+      new THREE.Vector3(407.5, 36.5, 408.2)
+    );
+
+    // Force world matrix calculation so nested colliders have correct world-space transforms
+    this.group.updateMatrixWorld(true);
+
+    // Default to hidden (Occlusion Culling: player starts outside in the exterior courtyard)
+    this.group.visible = false;
     this.scene.add(this.group);
   }
 
@@ -377,15 +401,6 @@ export class Sector5Interior {
       backCol.castShadow = true;
       rackGroup.add(backCol);
       this.colliders.push(backCol);
-
-      // Diagonal cross-bracing between uprights
-      for (let y = 1.0; y < rackHeight; y += 1.6) {
-        const braceGeo = new THREE.BoxGeometry(0.06, 0.06, rackDepth);
-        braceGeo.rotateX(0.25);
-        const brace = new THREE.Mesh(braceGeo, this.steelMat);
-        brace.position.set(0, y, zPos);
-        rackGroup.add(brace);
-      }
     }
 
     // Horizontal orange load beams (3 shelf tiers: y = 1.8m, 3.6m, 5.4m)
@@ -449,6 +464,26 @@ export class Sector5Interior {
         }
       }
     });
+
+    // Full-volume physical collision hitbox for the entire pallet racking structure
+    const rackHitboxGeo = new THREE.BoxGeometry(rackDepth + 0.15, rackHeight, rackLength + 0.15);
+    const rackHitboxMat = new THREE.MeshBasicMaterial({
+      transparent: true,
+      opacity: 0.0,
+      depthWrite: false
+    });
+    const rackHitbox = new THREE.Mesh(rackHitboxGeo, rackHitboxMat);
+    rackHitbox.position.set(0, rackHeight / 2, 0);
+    rackGroup.add(rackHitbox);
+    this.colliders.push(rackHitbox);
+
+    // Visible industrial floor impact guard / base rail along front edge of rack
+    const guardRailGeo = new THREE.BoxGeometry(0.18, 0.35, rackLength);
+    const guardRail = new THREE.Mesh(guardRailGeo, this.rackOrangeMat);
+    guardRail.position.set(-rackDepth / 2 - 0.05, 0.175, 0);
+    guardRail.castShadow = true;
+    rackGroup.add(guardRail);
+    this.colliders.push(guardRail);
 
     this.group.add(rackGroup);
   }

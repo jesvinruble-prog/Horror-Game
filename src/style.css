@@ -952,3 +952,19 @@ body.touch-device .geiger-container {
 }
 
 
+/* Coordinate Display Panel */
+.coord-panel {
+  padding: 8px 12px;
+  background: rgba(12, 18, 28, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 2px;
+  margin-right: 15px;
+}
+
+.coord-text {
+  font-family: 'Share Tech Mono', monospace;
+  font-size: 13px;
+  color: #ffffff;
+  display: block;
+  margin-top: 4px;
+}
