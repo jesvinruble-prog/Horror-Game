@@ -1,7 +1,7 @@
 /**
- * NUCLEAR OPACITY - MAIN ORCHESTRATOR (TESTING MODE - NO MONSTER)
+ * NUCLEAR OPACITY - MAIN ORCHESTRATOR
  * Connects WebGLRenderer, MapLoader, PlayerController, Flashlight,
- * AudioManager, and HUD UI elements for facility exploration and testing.
+ * AudioManager, CullingSystem, and HUD UI elements for facility exploration.
  */
 
 import * as THREE from 'three';
@@ -11,8 +11,8 @@ import { MapLoader } from './MapLoader.js';
 import { PlayerController } from './PlayerController.js';
 import { Flashlight } from './Flashlight.js';
 import { MobileControls } from './MobileControls.js';
-import { MonsterController } from './MonsterController.js';
 import { CullingSystem } from './CullingSystem.js';
+import { DogCompanion } from './DogCompanion.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -24,8 +24,8 @@ class NuclearOpacityGame {
     this.isFreeCam = false;
     this.isInsideSector5 = false;
     this.isTransitioning = false;
-    this.monsterController = null;
     this.cullingSystem = null;
+    this.dogCompanion = null;
 
     // UI elements cache
     this.blocker = document.getElementById('blocker');
@@ -175,12 +175,15 @@ class NuclearOpacityGame {
     this.mobileControls = new MobileControls(this);
     this.isTouchDevice = this.mobileControls.isTouch;
 
-    // 6. Monster Controller (The Human Deer)
-    this.monsterController = new MonsterController(this.scene, this.mapLoader.monsterSpawn);
-    if (this.cullingSystem && this.monsterController.monsterGroup) {
-      this.cullingSystem.registerOccludable('monster', this.monsterController.monsterGroup, {
-        radius: 2.2,
-        sector: 'any'
+    // 6. Playful Dog Companion at (x: -3.1, y: 6.4, z: 94.4)
+    this.dogCompanion = new DogCompanion(this.scene, this.audioManager);
+    if (this.dogCompanion.collider && this.mapLoader) {
+      this.mapLoader.colliders.push(this.dogCompanion.collider);
+    }
+    if (this.cullingSystem && this.dogCompanion.group) {
+      this.cullingSystem.registerOccludable('dog', this.dogCompanion.group, {
+        radius: 1.5,
+        sector: 'exterior'
       });
     }
   }
@@ -219,6 +222,7 @@ class NuclearOpacityGame {
     document.getElementById('btn-blackout')?.addEventListener('click', () => this.toggleBlackout());
     document.getElementById('btn-freecam')?.addEventListener('click', () => this.toggleFreeCam());
     document.getElementById('btn-spawn')?.addEventListener('click', () => this.cycleSpawnPoint());
+    document.getElementById('btn-goto-dog')?.addEventListener('click', () => this.warpToDog());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.restartGame());
     document.getElementById('btn-mobile-touch')?.addEventListener('click', () => this.toggleMobileControls());
 
@@ -236,6 +240,9 @@ class NuclearOpacityGame {
           break;
         case 'KeyP':
           this.cycleSpawnPoint();
+          break;
+        case 'KeyG':
+          this.warpToDog();
           break;
         case 'KeyM':
           this.toggleMobileControls();
@@ -270,6 +277,26 @@ class NuclearOpacityGame {
     if (badge) {
       const original = badge.textContent;
       badge.textContent = `OUTDOOR: ${spawnName.toUpperCase()}`;
+      setTimeout(() => {
+        if (badge) badge.textContent = original;
+      }, 3500);
+    }
+  }
+
+  warpToDog() {
+    if (!this.playerController) return;
+    this.isInsideSector5 = false;
+    this.playerController.isInsideSector5 = false;
+    // Warp right in front of dog at (-3.1, 6.46, 96.5), looking towards dog (-Z)
+    this.playerController.teleport(new THREE.Vector3(-3.1, 6.46, 96.5), 0.0);
+    if (this.dogCompanion) {
+      this.dogCompanion.interact();
+    }
+    const badge = document.querySelector('.sector-name');
+    if (badge) {
+      const original = badge.textContent;
+      const animName = this.dogCompanion?.currentAnimName?.toUpperCase() || 'CANINE';
+      badge.textContent = `COMPANION: ${animName}`;
       setTimeout(() => {
         if (badge) badge.textContent = original;
       }, 3500);
@@ -327,6 +354,19 @@ class NuclearOpacityGame {
     const playerPos = this.playerController.position;
 
     if (!this.isInsideSector5) {
+      // 1. Check Dog Proximity
+      if (this.dogCompanion) {
+        const dogDist = this.dogCompanion.getDistanceTo(playerPos);
+        if (dogDist < 2.8) {
+          if (this.doorPrompt) {
+            this.doorPrompt.classList.remove('hidden');
+            const animName = this.dogCompanion.currentAnimName ? ` [${this.dogCompanion.currentAnimName.toUpperCase()}]` : '';
+            if (this.doorPromptText) this.doorPromptText.textContent = `PET PLAYFUL DOG${animName} [E]`;
+          }
+          return;
+        }
+      }
+
       // Exterior Door at Sector 5 Courtyard (Cube.008_black_0): X: 40.38, Y: 7.25, Z: 29.16
       const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
       const dist = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
@@ -375,6 +415,18 @@ class NuclearOpacityGame {
     const playerPos = this.playerController.position;
 
     if (!this.isInsideSector5) {
+      if (this.dogCompanion) {
+        const dogDist = this.dogCompanion.getDistanceTo(playerPos);
+        if (dogDist < 3.2) {
+          this.dogCompanion.interact();
+          if (this.doorPromptText) {
+            const animName = this.dogCompanion.currentAnimName ? ` [${this.dogCompanion.currentAnimName.toUpperCase()}]` : '';
+            this.doorPromptText.textContent = `PET PLAYFUL DOG${animName} [E]`;
+          }
+          return;
+        }
+      }
+
       const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
       const dist = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
       if (dist < 3.2) {
@@ -437,7 +489,6 @@ class NuclearOpacityGame {
           isInsideSector5: this.isInsideSector5,
           mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
           sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
-          monsterController: this.monsterController,
           colliders: this.mapLoader ? this.mapLoader.colliders : []
         });
       }
@@ -454,7 +505,7 @@ class NuclearOpacityGame {
     }, 200);
   }
 
-  _updateHUD(distanceToMonster) {
+  _updateHUD() {
     // 1. Stamina Bar
     if (this.staminaFill) {
       const staminaPct = Math.max(0, Math.min(100, this.playerController.stamina));
@@ -549,29 +600,18 @@ class NuclearOpacityGame {
         this.mapLoader.update(delta, time);
       }
 
-      // 5. Update Monster Controller (The Human Deer prowling the facility)
-      let distToMonster = 999.0;
-      if (this.monsterController) {
-        distToMonster = this.monsterController.getDistanceTo(this.playerController.position);
-        const isFlashlightOn = this.flashlight && this.flashlight.isOn;
-        let isShiningOnMonster = false;
-        if (isFlashlightOn && distToMonster < 40.0) {
-          const toMonster = new THREE.Vector3().subVectors(this.monsterController.monsterGroup.position, this.camera.position).normalize();
-          const camDir = new THREE.Vector3();
-          this.camera.getWorldDirection(camDir);
-          isShiningOnMonster = camDir.dot(toMonster) > 0.82;
-        }
-        this.monsterController.update(delta, this.playerController.position, isShiningOnMonster);
+      // 4.5. Update Dog Companion (AnimationMixer)
+      if (this.dogCompanion) {
+        this.dogCompanion.update(delta);
       }
 
-      // 5.5. Automated Frustum & Line-Of-Sight Occlusion Culling
+      // 5. Automated Frustum & Line-Of-Sight Occlusion Culling
       // Automatically hides objects outside camera FOV or blocked behind solid walls/doors
       if (this.cullingSystem) {
         this.cullingSystem.update({
           isInsideSector5: this.isInsideSector5,
           mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
           sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
-          monsterController: this.monsterController,
           colliders: this.mapLoader ? this.mapLoader.colliders : []
         });
       }
@@ -586,7 +626,7 @@ class NuclearOpacityGame {
       this._checkDoorProximity();
 
       // 8. Update HUD UI
-      this._updateHUD(distToMonster);
+      this._updateHUD();
 
       // 8. Render Scene
       this.renderer.render(this.scene, this.camera);

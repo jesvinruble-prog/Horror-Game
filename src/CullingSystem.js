@@ -8,7 +8,7 @@ import * as THREE from 'three';
  * 2. Occlusion Culling:
  *    a) Portal/Sector Culling: Completely unloads/hides Sector 5 Interior warehouse when player is in exterior courtyard,
  *       and hides exterior facility map when player is inside Sector 5.
- *    b) Dynamic Raycast Line-Of-Sight Occlusion: Hides objects (like a monster behind a closed door or furniture behind a solid wall).
+ *    b) Dynamic Raycast Line-Of-Sight Occlusion: Hides objects behind solid walls or closed doors.
  * 3. Mobile & Tablet Performance Throttling:
  *    Limits DPR, distance-culls small props beyond render horizon, and disables distant point lights to prevent mobile GPU thermal lag.
  */
@@ -97,7 +97,7 @@ export class CullingSystem {
 
   /**
    * Registers an object or group for automated Frustum + Line-Of-Sight Occlusion Culling.
-   * @param {string} id - Unique identifier (e.g. 'monster', 'officeFurniture')
+   * @param {string} id - Unique identifier (e.g. 'generator', 'officeFurniture')
    * @param {THREE.Object3D} object - Three.js Object3D / Group / Mesh
    * @param {Object} options
    * @param {Function} [options.getProbePoints] - Returns array of Vector3 world positions to test for occlusion
@@ -208,10 +208,9 @@ export class CullingSystem {
    * @param {boolean} context.isInsideSector5
    * @param {THREE.Group} context.mapGroup
    * @param {Sector5Interior} [context.sector5Interior]
-   * @param {MonsterController} [context.monsterController]
    * @param {THREE.Object3D[]} context.colliders
    */
-  update({ isInsideSector5, mapGroup, sector5Interior, monsterController, colliders }) {
+  update({ isInsideSector5, mapGroup, sector5Interior, colliders }) {
     this.frameIndex++;
     this.updateFrustum();
 
@@ -245,47 +244,7 @@ export class CullingSystem {
       }
     }
 
-    // 2. MONSTER OCCLUSION & FRUSTUM CULLING
-    if (monsterController && monsterController.monsterGroup) {
-      const monsterGroup = monsterController.monsterGroup;
-      const monsterPos = monsterGroup.position;
-
-      // Sector check: If monster is in exterior while player is in interior (or vice-versa),
-      // monster is behind closed doors/walls!
-      const monsterInSector5 = monsterPos.x > 350.0 && monsterPos.z > 350.0;
-      if (monsterInSector5 !== isInsideSector5) {
-        // Monster is in the other sector behind closed doors/walls -> occlude completely!
-        monsterGroup.visible = false;
-      } else {
-        // Same sector: Test Frustum Culling first
-        const monsterSphere = new THREE.Sphere(
-          new THREE.Vector3(monsterPos.x, monsterPos.y + 1.4, monsterPos.z),
-          2.2
-        );
-
-        const inFrustum = this.isSphereInFrustum(monsterSphere);
-
-        if (!inFrustum) {
-          // Outside player's field of view -> FRUSTUM CULL!
-          monsterGroup.visible = false;
-        } else {
-          // Inside FOV: Test OCCLUSION CULLING behind solid walls or closed doors
-          // Interleaved every 2 frames for silky smooth performance
-          if (this.frameIndex % 2 === 0) {
-            const probePoints = [
-              new THREE.Vector3(monsterPos.x, monsterPos.y + 0.4, monsterPos.z), // Feet
-              new THREE.Vector3(monsterPos.x, monsterPos.y + 1.4, monsterPos.z), // Torso
-              new THREE.Vector3(monsterPos.x, monsterPos.y + 2.3, monsterPos.z)  // Head / glowing eyes
-            ];
-
-            const isOccluded = this.checkOcclusion(probePoints, colliders, monsterGroup);
-            monsterGroup.visible = !isOccluded;
-          }
-        }
-      }
-    }
-
-    // 3. REGISTERED PROPS / FURNITURE OCCLUSION CULLING (Distributed Round-Robin)
+    // 2. REGISTERED PROPS / FURNITURE OCCLUSION CULLING (Distributed Round-Robin)
     const activeColliders = colliders || [];
     for (let i = 0; i < this.occludables.length; i++) {
       const item = this.occludables[i];

@@ -237,7 +237,7 @@ export class PlayerController {
   }
 
   /**
-   * Snap or rotate camera to face a target point (e.g. monster head during jumpscare).
+   * Snap or rotate camera to face a target point (e.g. interactive door or objective).
    * @param {THREE.Vector3} targetPos
    * @param {number} t - Interpolation alpha (1.0 = instant snap)
    */

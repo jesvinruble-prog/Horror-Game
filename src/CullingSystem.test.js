@@ -73,7 +73,6 @@ test('CullingSystem toggles sector/portal visibility between interior and exteri
     isInsideSector5: false,
     mapGroup,
     sector5Interior,
-    monsterController: null,
     colliders: []
   });
 
@@ -85,7 +84,6 @@ test('CullingSystem toggles sector/portal visibility between interior and exteri
     isInsideSector5: true,
     mapGroup,
     sector5Interior,
-    monsterController: null,
     colliders: []
   });
 

@@ -66,7 +66,7 @@ export class AudioManager {
   /**
    * 1. Geiger Click synthesis.
    * Short, randomized burst of filtered noise.
-   * @param {number} distance - Distance to monster in world units
+   * @param {number} distance - Distance to radiation source in world units
    * @returns {boolean} Whether a click was played on this call
    */
   playGeigerClick(distance) {
@@ -365,37 +365,6 @@ export class AudioManager {
   }
 
   /**
-   * Monster distant guttural groans or metallic scrapes.
-   */
-  playMonsterGroan() {
-    if (!this.ctx || !this.isUnlocked) return;
-    const now = this.ctx.currentTime;
-
-    const osc = this.ctx.createOscillator();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(75, now);
-    osc.frequency.linearRampToValueAtTime(110, now + 0.8);
-    osc.frequency.exponentialRampToValueAtTime(40, now + 2.0);
-
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(350, now);
-    filter.Q.setValueAtTime(3.0, now);
-
-    const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(0.15, now + 0.4);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + 2.0);
-
-    osc.connect(filter);
-    filter.connect(gain);
-    gain.connect(this.masterGain);
-
-    osc.start(now);
-    osc.stop(now + 2.0);
-  }
-
-  /**
    * Heavy industrial airlock / door transition sound.
    * Plays hydraulic depressurization whoosh and heavy steel latch impact.
    */
@@ -441,6 +410,55 @@ export class AudioManager {
 
     osc.start(now);
     osc.stop(now + 0.18);
+  }
+
+  /**
+   * Playful canine bark / woof sound synthesis.
+   */
+  playDogBark() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    // Pitch envelope: quick rise from 220Hz to 440Hz then down to 160Hz
+    const osc = this.ctx.createOscillator();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, now);
+    osc.frequency.exponentialRampToValueAtTime(440, now + 0.05);
+    osc.frequency.exponentialRampToValueAtTime(160, now + 0.22);
+
+    // Formant vocal tract filter for dog "woof/ruff"
+    const formant = this.ctx.createBiquadFilter();
+    formant.type = 'bandpass';
+    formant.frequency.setValueAtTime(680, now);
+    formant.Q.setValueAtTime(2.5, now);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.001, now);
+    gain.gain.linearRampToValueAtTime(0.28, now + 0.03);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+    osc.connect(formant);
+    formant.connect(gain);
+    gain.connect(this.masterGain);
+
+    osc.start(now);
+    osc.stop(now + 0.25);
+
+    // Secondary subtle lower bark undertone for body
+    const subOsc = this.ctx.createOscillator();
+    subOsc.type = 'triangle';
+    subOsc.frequency.setValueAtTime(140, now);
+    subOsc.frequency.exponentialRampToValueAtTime(90, now + 0.2);
+
+    const subGain = this.ctx.createGain();
+    subGain.gain.setValueAtTime(0.18, now);
+    subGain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+
+    subOsc.connect(subGain);
+    subGain.connect(this.masterGain);
+
+    subOsc.start(now);
+    subOsc.stop(now + 0.22);
   }
 }
 

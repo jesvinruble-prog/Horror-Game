@@ -21,7 +21,6 @@ export class MapLoader {
 
     // Defined spawn coordinates: Guaranteed open outdoor courtyard outside building interiors
     this.playerSpawn = new THREE.Vector3(35, 6.46, 65);   // South Delivery Courtyard
-    this.monsterSpawn = new THREE.Vector3(0, 6.46, -10);  // Area 4 Reactor Core
 
     // Multiple outdoor spawn vantage points outside all structures
     this.outdoorSpawns = [
