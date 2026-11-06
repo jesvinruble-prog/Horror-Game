@@ -342,11 +342,9 @@ export class PlayerController {
       }
 
       if (this.isInsideSector5) {
-        // Warehouse boundary clamp: X: [392.2, 407.8], Z: [389.2, 410.8]
-        // Along the pallet rack Z span [391.5, 408.5], clamp X at 405.05 so player stops flush at the front edge
-        const inRackZ = this.position.z >= 391.5 && this.position.z <= 408.5;
-        const maxX = inRackZ ? 405.05 : 407.8;
-        this.position.x = Math.max(392.2, Math.min(maxX, this.position.x));
+        // Uniform warehouse boundary clamp: X: [392.2, 406.85], Z: [389.2, 410.8]
+        // Stops player cleanly at the front impact rail of the pallet racks with zero gap and zero teleporting
+        this.position.x = Math.max(392.2, Math.min(406.85, this.position.x));
         this.position.z = Math.max(389.2, Math.min(410.8, this.position.z));
       } else {
         // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
@@ -372,27 +370,34 @@ export class PlayerController {
 
     // Ground raycast for elevation snap (steps, ramps, catwalks)
     if (!this.isFreeCam) {
-      this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
-      this.floorRaycaster.ray.origin.copy(this._groundProbePos);
-
-      const intersects = this.floorRaycaster.intersectObjects(this.mapLoader.colliders, true);
-      if (intersects.length > 0) {
-        const hit = intersects[0];
-        this.lastGroundMesh = hit.object;
-        const targetGroundY = hit.point.y;
-
-        // Smoothly snap player elevation
-        this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 16, delta);
+      if (this.isInsideSector5) {
+        // Sector 5 warehouse floor is flat reinforced concrete at Y = 30.1
+        // Rigid floor lock: player stays grounded on the floor and can NEVER climb or get stuck on barrels/props
+        this.position.y = 30.1;
       } else {
-        // Fallback to ground Y
-        const fallbackY = this.isInsideSector5 ? 30.1 : this.mapLoader.playerSpawn.y;
-        this.position.y = THREE.MathUtils.damp(this.position.y, fallbackY, 8, delta);
-      }
+        this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
+        this.floorRaycaster.ray.origin.copy(this._groundProbePos);
 
-      // Safety guard against falling under the map
-      const safetyMinY = this.isInsideSector5 ? 25.0 : (this.mapLoader.playerSpawn.y - 5.0);
-      if (this.position.y < safetyMinY) {
-        this.position.y = this.isInsideSector5 ? 30.1 : this.mapLoader.playerSpawn.y;
+        const intersects = this.floorRaycaster.intersectObjects(this.mapLoader.colliders, true);
+        if (intersects.length > 0) {
+          const hit = intersects[0];
+          this.lastGroundMesh = hit.object;
+          const targetGroundY = hit.point.y;
+
+          // Only snap to elevation if step up is walkable (<= 0.35m)
+          if (targetGroundY - this.position.y <= 0.35) {
+            this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 16, delta);
+          }
+        } else {
+          // Fallback to ground Y
+          this.position.y = THREE.MathUtils.damp(this.position.y, this.mapLoader.playerSpawn.y, 8, delta);
+        }
+
+        // Safety guard against falling under the map
+        const safetyMinY = this.mapLoader.playerSpawn.y - 5.0;
+        if (this.position.y < safetyMinY) {
+          this.position.y = this.mapLoader.playerSpawn.y;
+        }
       }
 
       this.camera.position.set(
@@ -415,9 +420,9 @@ export class PlayerController {
     // 1. Direct solid volumetric hitboxes when inside Sector 5 interior
     if (this.isInsideSector5) {
       // a) Pallet Racks Entire Structure Hitbox (along East wall)
-      // The rack structure spans X from 405.5 to 407.5 and Z from 391.8 to 408.2
-      const rackMinX = 405.5 - radius;
-      const rackMaxX = 407.8;
+      // Front rail at X = 407.3, spans back to concrete East wall at 409.0, Z spans [391.8, 408.2]
+      const rackMinX = 407.3 - radius; // 406.85
+      const rackMaxX = 409.5;
       const rackMinZ = 391.8 - radius;
       const rackMaxZ = 408.2 + radius;
 

@@ -67,11 +67,11 @@ export class Sector5Interior {
     });
 
     // Cache World AABB bounding box for the Pallet Racking structure
-    // Group at (400, 30, 400), rackGroup at (6.4, 0, 0)
-    // X extends [405.5, 407.3], Z extends [391.8, 408.2], Y extends [30.0, 36.5]
+    // Group at (400, 30, 400), rackGroup at (8.2, 0, 0)
+    // X extends [407.2, 409.2], Z extends [391.8, 408.2], Y extends [30.0, 36.5]
     this.palletRackBounds = new THREE.Box3(
-      new THREE.Vector3(405.5, 30.0, 391.8),
-      new THREE.Vector3(407.5, 36.5, 408.2)
+      new THREE.Vector3(407.2, 30.0, 391.8),
+      new THREE.Vector3(409.2, 36.5, 408.2)
     );
 
     // Force world matrix calculation so nested colliders have correct world-space transforms
@@ -375,15 +375,20 @@ export class Sector5Interior {
   }
 
   _buildPalletRacks() {
-    // Heavy industrial 3-tier pallet racking along East wall (X: +6.5)
-    const rackGroup = new THREE.Group();
-    rackGroup.position.set(6.4, 0, 0);
-
-    const rackLength = 16.0;
+    // Heavy industrial 3-tier pallet racking placed flush against East wall (X: +8.2, touching wall at +9.0)
+    // Zero gap behind the structure - anchored directly to the reinforced concrete wall
     const rackDepth = 1.6;
+    const rackLength = 16.0;
     const rackHeight = 6.2;
     const bays = 4;
     const bayWidth = rackLength / bays;
+
+    const halfW = this.width / 2; // 9.0m
+    const rackX = halfW - rackDepth / 2; // 8.2m -> back posts touch wall at 9.0m
+
+    const rackGroup = new THREE.Group();
+    rackGroup.name = 'Sector5PalletRacking';
+    rackGroup.position.set(rackX, 0, 0);
 
     // Uprights (Vertical steel ladders)
     for (let i = 0; i <= bays; i++) {
@@ -402,6 +407,18 @@ export class Sector5Interior {
       rackGroup.add(backCol);
       this.colliders.push(backCol);
     }
+
+    // Solid steel end-enclosure safety barriers (completely seals off North and South ends against concrete wall)
+    const endCapGeo = new THREE.BoxGeometry(rackDepth, rackHeight, 0.08);
+    const northEndCap = new THREE.Mesh(endCapGeo, this.steelMat);
+    northEndCap.position.set(0, rackHeight / 2, -rackLength / 2);
+    rackGroup.add(northEndCap);
+    this.colliders.push(northEndCap);
+
+    const southEndCap = new THREE.Mesh(endCapGeo, this.steelMat);
+    southEndCap.position.set(0, rackHeight / 2, rackLength / 2);
+    rackGroup.add(southEndCap);
+    this.colliders.push(southEndCap);
 
     // Horizontal orange load beams (3 shelf tiers: y = 1.8m, 3.6m, 5.4m)
     const tiers = [1.8, 3.6, 5.4];

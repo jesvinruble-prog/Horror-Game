@@ -17,23 +17,23 @@ test('PlayerController blocks movement into Sector 5 pallet rack hitbox', () => 
   controller.isInsideSector5 = true;
   controller.position.set(403.0, 30.1, 400.0); // Standing in center warehouse aisle facing East
 
-  // 1. Moving inside center aisle (X: 403 -> 404): should NOT collide
+  // 1. Moving inside center aisle (X: 403 -> 406): should NOT collide
   assert.equal(
-    controller._checkCollision(404.0, 400.0),
+    controller._checkCollision(406.0, 400.0),
     false,
     'Player moving in aisle must not collide'
   );
 
-  // 2. Moving into Pallet Rack structure (X: 405.5, Z: 400.0): MUST collide!
+  // 2. Moving into Pallet Rack structure at East wall (X: 407.3, Z: 400.0): MUST collide!
   assert.equal(
-    controller._checkCollision(405.5, 400.0),
+    controller._checkCollision(407.3, 400.0),
     true,
-    'Player must collide with Pallet Rack structure at X: 405.5'
+    'Player must collide with Pallet Rack structure at X: 407.3'
   );
 
-  // 3. Moving deep into Pallet Rack (X: 406.4, Z: 402.0): MUST collide!
+  // 3. Moving deep into Pallet Rack (X: 408.0, Z: 402.0): MUST collide!
   assert.equal(
-    controller._checkCollision(406.4, 402.0),
+    controller._checkCollision(408.0, 402.0),
     true,
     'Player must collide when attempting to step into pallet rack shelves'
   );
@@ -44,4 +44,8 @@ test('PlayerController blocks movement into Sector 5 pallet rack hitbox', () => 
     true,
     'Player must collide with radioactive drum staging'
   );
+
+  // 5. Ground elevation in Sector 5 is strictly locked to concrete floor at Y = 30.1
+  controller.update(0.1);
+  assert.equal(controller.position.y, 30.1, 'Floor elevation in Sector 5 must remain 30.1');
 });
