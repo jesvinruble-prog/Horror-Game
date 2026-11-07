@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 export class Sector5Interior {
   /**
@@ -39,6 +40,10 @@ export class Sector5Interior {
     this.exteriorDoorPos = new THREE.Vector3(40.38, 7.25, 29.16);
     this.interiorDoorPos = new THREE.Vector3(400.0, 31.2, 411.6);
 
+    // Fusebox mounted at requested coordinates (X: 400.1, Y: 30.1 ground / 31.8 eye level, Z: 389.2)
+    this.fuseboxWorldPos = new THREE.Vector3(400.1, 31.8, 389.2);
+    this.fuseboxGroup = null;
+
     // Dynamic objects that animate
     this.flickerLight = null;
     this.flickerTime = 0;
@@ -53,7 +58,7 @@ export class Sector5Interior {
     this._buildPalletRacks();
     this._buildRadioactiveBarrelStaging();
     this._buildCeilingTrussesAndLighting();
-    this._buildNorthBlastDoor();
+    this._loadFuseboxModel();
 
     // Ensure all meshes have hardware frustum culling and bounding spheres computed
     this.group.traverse((child) => {
@@ -200,10 +205,10 @@ export class Sector5Interior {
     rightStripe.position.set(2.8, 0.01, 0);
     this.group.add(rightStripe);
 
-    // --- NORTH WALL (Z = -halfL) ---
+    // --- NORTH WALL (Front face flush at local Z = -10.8, World Z = 389.2) ---
     const northWallGeo = new THREE.BoxGeometry(this.width, this.height, 0.8);
     const northWall = new THREE.Mesh(northWallGeo, this.wallConcreteMat);
-    northWall.position.set(0, this.height / 2, -halfL - 0.4);
+    northWall.position.set(0, this.height / 2, -10.8 - 0.4);
     northWall.receiveShadow = true;
     this.group.add(northWall);
     this.colliders.push(northWall);
@@ -748,49 +753,137 @@ export class Sector5Interior {
     });
   }
 
-  _buildNorthBlastDoor() {
-    const halfL = this.length / 2;
-    // Massive sealed airlock blast door at North end (leads to deeper facility)
-    const doorGroup = new THREE.Group();
-    doorGroup.position.set(0, 0, -halfL + 0.1);
+  /**
+   * Loads /models/fusebox.glb and mounts it in the middle of the North wall
+   * at coordinates: X: 400.1, Y: 30.1 (ground level) / 31.8 (eye level from ground), Z: 389.2.
+   */
+  _loadFuseboxModel() {
+    // Root group placed at requested ground coordinates (X: 400.1, Y: 30.1, Z: 389.2)
+    // Local coordinates in Sector 5 (origin at 400.0, 30.0, 400.0) -> (0.1, 0.1, -10.8)
+    const fuseboxGroup = new THREE.Group();
+    fuseboxGroup.name = 'BreakerFuseboxSector5';
+    fuseboxGroup.position.set(0.1, 0.1, -10.8);
 
-    const frame = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.4, 0.35), this.wallConcreteMat);
-    frame.position.y = 2.2;
-    doorGroup.add(frame);
+    const loader = new GLTFLoader();
+    const candidateUrls = ['/models/fusebox.glb', '/fusebox.glb'];
 
-    const blastDoorMat = new THREE.MeshStandardMaterial({ color: 0x2d343e, roughness: 0.5, metalness: 0.75 });
-    const leafLeft = new THREE.Mesh(new THREE.BoxGeometry(1.65, 3.8, 0.25), blastDoorMat);
-    leafLeft.position.set(-0.85, 2.0, 0);
-    leafLeft.castShadow = true;
-    doorGroup.add(leafLeft);
-    this.colliders.push(leafLeft);
+    const tryLoad = (idx) => {
+      if (idx >= candidateUrls.length) {
+        console.warn('Fusebox GLB model failed to load. Creating procedural fallback.');
+        this._buildProceduralFusebox(fuseboxGroup);
+        return;
+      }
 
-    const leafRight = new THREE.Mesh(new THREE.BoxGeometry(1.65, 3.8, 0.25), blastDoorMat);
-    leafRight.position.set(0.85, 2.0, 0);
-    leafRight.castShadow = true;
-    doorGroup.add(leafRight);
-    this.colliders.push(leafRight);
+      loader.load(
+        candidateUrls[idx],
+        (gltf) => {
+          const model = gltf.scene;
+          // Mount model at eye level: 1.7m above the 30.1m ground (world Y = 31.8m)
+          // Local geometry center offset: -0.141 on X, -0.265 on Y, +0.088 on Z
+          model.position.set(-0.141, 1.7 - 0.265, 0.088);
+          model.scale.set(1.0, 1.0, 1.0);
 
-    // Hazard stripes across door middle
-    const hazardStripe = new THREE.Mesh(new THREE.BoxGeometry(3.4, 0.35, 0.28), this.hazardMat);
-    hazardStripe.position.set(0, 2.0, 0);
-    doorGroup.add(hazardStripe);
+          model.traverse((child) => {
+            if (child.isMesh) {
+              child.castShadow = true;
+              child.receiveShadow = true;
+              child.frustumCulled = false;
+              if (child.material) {
+                child.material.side = THREE.DoubleSide;
+                child.material.needsUpdate = true;
+              }
+            }
+          });
 
-    // Red warning beacon above door
-    const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0xff2222,
-      emissive: 0xff1111,
-      emissiveIntensity: 2.5,
+          fuseboxGroup.add(model);
+          console.log('Sector 5 fusebox.glb loaded and mounted at (400.1, 30.1 ground / 31.8 eye level, 389.2)!');
+        },
+        undefined,
+        (err) => {
+          console.warn(`Failed loading fusebox from "${candidateUrls[idx]}":`, err);
+          tryLoad(idx + 1);
+        }
+      );
+    };
+
+    tryLoad(0);
+
+    // Dark industrial backing panel mounted flush to wall
+    const backerGeo = new THREE.BoxGeometry(1.4, 1.6, 0.04);
+    const backerMat = new THREE.MeshStandardMaterial({
+      color: 0x1f242c,
+      roughness: 0.7,
+      metalness: 0.6
     });
-    this.alarmBeacon = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.12, 0.25, 12), beaconMat);
-    this.alarmBeacon.position.set(0, 4.2, 0.15);
-    doorGroup.add(this.alarmBeacon);
+    const backer = new THREE.Mesh(backerGeo, backerMat);
+    backer.position.set(0, 1.7, 0.02);
+    backer.receiveShadow = true;
+    fuseboxGroup.add(backer);
 
-    const beaconLight = new THREE.PointLight(0xff1111, 0.8, 6.0);
-    beaconLight.position.set(0, 4.2, 0.35);
-    doorGroup.add(beaconLight);
+    // Industrial overhead task downlight for crisp breaker panel illumination
+    const taskLight = new THREE.PointLight(0xffeedd, 1.5, 6.0, 1.2);
+    taskLight.position.set(0, 2.7, 0.6);
+    fuseboxGroup.add(taskLight);
 
-    this.group.add(doorGroup);
+    const lampGeo = new THREE.CylinderGeometry(0.08, 0.12, 0.15, 8);
+    const lampMesh = new THREE.Mesh(lampGeo, this.steelMat);
+    lampMesh.position.set(0, 2.7, 0.3);
+    lampMesh.rotation.x = Math.PI / 4;
+    fuseboxGroup.add(lampMesh);
+
+    // High-voltage warning badge above fusebox
+    const warningGeo = new THREE.BoxGeometry(0.8, 0.2, 0.02);
+    const warningMat = new THREE.MeshStandardMaterial({
+      color: 0xd99a18,
+      roughness: 0.5,
+      metalness: 0.3
+    });
+    const warningPlate = new THREE.Mesh(warningGeo, warningMat);
+    warningPlate.position.set(0, 2.55, 0.03);
+    fuseboxGroup.add(warningPlate);
+
+    // Collision box to prevent player from clipping through cabinet
+    const colGeo = new THREE.BoxGeometry(1.25, 1.5, 0.35);
+    const colMat = new THREE.MeshBasicMaterial({ visible: false });
+    const colMesh = new THREE.Mesh(colGeo, colMat);
+    colMesh.name = 'FuseboxCollider';
+    colMesh.position.set(0, 1.7, 0.15);
+    fuseboxGroup.add(colMesh);
+    this.colliders.push(colMesh);
+
+    this.fuseboxGroup = fuseboxGroup;
+    this.group.add(fuseboxGroup);
+  }
+
+  _buildProceduralFusebox(group) {
+    const cabinetMat = new THREE.MeshStandardMaterial({
+      color: 0x2e353f,
+      roughness: 0.6,
+      metalness: 0.6
+    });
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.15, 1.4, 0.3), cabinetMat);
+    cab.position.set(0, 1.7, 0.15);
+    cab.castShadow = true;
+    group.add(cab);
+  }
+
+  /**
+   * Distance from player to the wall-mounted fusebox.
+   * @param {THREE.Vector3} playerPos
+   * @returns {number}
+   */
+  getDistanceToFusebox(playerPos) {
+    if (!playerPos || !this.fuseboxWorldPos) return 999;
+    return this.fuseboxWorldPos.distanceTo(playerPos);
+  }
+
+  /**
+   * Toggle / interact with the fusebox breakers.
+   */
+  interactFusebox() {
+    if (this.flickerLight) {
+      this.flickerLight.intensity = this.flickerLight.intensity > 0.5 ? 0.1 : 1.4;
+    }
   }
 
   /**

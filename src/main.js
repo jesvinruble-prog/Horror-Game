@@ -41,6 +41,8 @@ class NuclearOpacityGame {
     this.doorPrompt = document.getElementById('door-prompt');
     this.doorPromptText = document.querySelector('.door-prompt-text');
 
+    window.gameApp = this;
+
     this._initThree();
     this._initSystems();
     this._initEventListeners();
@@ -238,6 +240,9 @@ class NuclearOpacityGame {
         case 'KeyG':
           this.warpToDog();
           break;
+        case 'KeyJ':
+          this.warpToSector5();
+          break;
         case 'KeyM':
           this.toggleMobileControls();
           break;
@@ -296,6 +301,24 @@ class NuclearOpacityGame {
         if (badge) badge.textContent = original;
       }, 3500);
     }
+  }
+
+  warpToSector5() {
+    this.triggerWhiteScreenTransition(true);
+    setTimeout(() => {
+      if (this.playerController) {
+        this.playerController.teleport(new THREE.Vector3(400.0, 30.1, 397.0), 0.0, 0.0);
+      }
+    }, 250);
+  }
+
+  warpToFusebox() {
+    this.triggerWhiteScreenTransition(true);
+    setTimeout(() => {
+      if (this.playerController) {
+        this.playerController.teleport(new THREE.Vector3(400.1, 30.1, 391.4), 0.0, 0.0);
+      }
+    }, 250);
   }
 
   toggleDebugMenu() {
@@ -381,6 +404,18 @@ class NuclearOpacityGame {
         }
       }
     } else {
+      // Sector 5 Fusebox interaction prompt
+      if (this.mapLoader.sector5Interior) {
+        const fbDist = this.mapLoader.sector5Interior.getDistanceToFusebox(playerPos);
+        if (fbDist < 2.8) {
+          if (this.doorPrompt) {
+            this.doorPrompt.classList.remove('hidden');
+            if (this.doorPromptText) this.doorPromptText.textContent = 'INSPECT BREAKER FUSEBOX [E]';
+          }
+          return;
+        }
+      }
+
       // Interior Exit Door at Sector 5 Warehouse: X: 400.0, Y: 31.2, Z: 411.6
       const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
@@ -428,6 +463,17 @@ class NuclearOpacityGame {
         this.triggerWhiteScreenTransition(true);
       }
     } else {
+      if (this.mapLoader.sector5Interior) {
+        const fbDist = this.mapLoader.sector5Interior.getDistanceToFusebox(playerPos);
+        if (fbDist < 2.8) {
+          this.mapLoader.sector5Interior.interactFusebox();
+          if (this.doorPromptText) {
+            this.doorPromptText.textContent = 'BREAKER PANEL CYCLED [E]';
+          }
+          return;
+        }
+      }
+
       const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
       if (dist < 3.2) {
