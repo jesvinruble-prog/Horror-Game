@@ -173,6 +173,10 @@ export class CullingSystem {
       let isPointBlocked = false;
       for (let h = 0; h < hits.length; h++) {
         const hit = hits[h];
+        // Ignore invisible collision triggers/hitboxes (they do not block optical line of sight)
+        if (!hit.object || !hit.object.material || hit.object.material.visible === false || hit.object.name === 'DogCollider') {
+          continue;
+        }
         // Ignore the object itself or non-solid helpers
         if (ignoreObject && (hit.object === ignoreObject || ignoreObject.children.includes(hit.object))) {
           continue;

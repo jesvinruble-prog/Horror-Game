@@ -23,8 +23,8 @@ export class DogCompanion {
     this.group = new THREE.Group();
     this.group.name = 'PlayfulDogCompanion';
     this.group.position.copy(this.position);
-    // Face slightly angled towards the access road where players walk
-    this.group.rotation.set(0, 0.45, 0);
+    // Rotated 180 degrees to face towards the facility buildings and approach road
+    this.group.rotation.set(0, 0.45 + Math.PI, 0);
     this.scene.add(this.group);
 
     // Animation state
@@ -97,35 +97,99 @@ export class DogCompanion {
    * Loads /models/playful_dog.glb or /playful_dog.glb.
    */
   _loadModel() {
-    // Build procedural Shiba Inu companion immediately for 100% rendering reliability and zero skinning collapse issues
-    this._createProceduralFallback();
-    this.isLoaded = true;
-  }
+    if (typeof window === 'undefined') {
+      return;
+    }
 
-  _setupModel(gltf) {
-    // Handled by procedural fallback
+    const loader = new GLTFLoader();
+    const candidateUrls = ['/models/playful_dog.glb', '/playful_dog.glb'];
+
+    const tryLoad = (urlIndex) => {
+      if (urlIndex >= candidateUrls.length) {
+        console.warn('Playful dog model failed to load. Creating fallback.');
+        this._createProceduralFallback();
+        return;
+      }
+
+      const url = candidateUrls[urlIndex];
+      loader.load(
+        url,
+        (gltf) => {
+          this._setupModel(gltf);
+        },
+        undefined,
+        (err) => {
+          console.warn(`Failed loading dog GLB from "${url}":`, err);
+          tryLoad(urlIndex + 1);
+        }
+      );
+    };
+
+    tryLoad(0);
   }
 
   /**
-   * Attaches a subtle warm amber collar light for atmospheric visibility in the dark.
+   * Configures loaded GLTF dog hierarchy, materials, scale, and animation mixer.
+   * @param {Object} gltf
+   */
+  _setupModel(gltf) {
+    const model = gltf.scene;
+
+    // The glTF internal hierarchy (Node 3) already scales the raw cm vertices by 0.01.
+    // Apply 1.15x scale for a life-sized, visible Shiba Inu companion (~0.95m tall, ~1.3m length)
+    model.scale.set(1.15, 1.15, 1.15);
+    model.position.set(0, 0, 0);
+
+    model.traverse((child) => {
+      if (child.isMesh || child.isSkinnedMesh) {
+        child.castShadow = true;
+        child.receiveShadow = true;
+        child.frustumCulled = false; // Prevent culling during animation playback
+        if (child.material) {
+          child.material.side = THREE.DoubleSide;
+          child.material.needsUpdate = true;
+        }
+      }
+    });
+
+    this.group.add(model);
+
+    // Setup Skeletal Animation Mixer
+    this.animations = gltf.animations || [];
+    if (this.animations.length > 0) {
+      this.mixer = new THREE.AnimationMixer(model);
+
+      this.actions = this.animations.map((clip) => {
+        const action = this.mixer.clipAction(clip);
+        action.setLoop(THREE.LoopRepeat);
+        action.clampWhenFinished = false;
+        return action;
+      });
+
+      // Select randomized animation on page load/refresh
+      const randomIndex = DogCompanion.selectRandomAnimationIndex(this.animations.length);
+      this.playAnimationByIndex(randomIndex);
+
+      console.log(
+        `Playful Dog GLB loaded successfully! Playing random looped animation [${randomIndex}]: "${this.currentAnimName}". Total animations: ${this.animations.length}`
+      );
+    } else {
+      console.log('Playful Dog loaded without animations.');
+    }
+
+    // Attach subtle warm collar light for nighttime visibility
+    this._attachCollarLight();
+    this.isLoaded = true;
+  }
+
+  /**
+   * Attaches dedicated soft overhead lighting for crystal clear night visibility.
    */
   _attachCollarLight() {
-    const tagLight = new THREE.PointLight(0xffb84d, 0.8, 4.5);
-    tagLight.position.set(0, 0.55, 0.35);
-    this.group.add(tagLight);
-
-    // Small glowing collar tag bead
-    const tagGeo = new THREE.SphereGeometry(0.035, 8, 8);
-    const tagMat = new THREE.MeshStandardMaterial({
-      color: 0xffa020,
-      emissive: 0xff8810,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
-      metalness: 0.8
-    });
-    const tagMesh = new THREE.Mesh(tagGeo, tagMat);
-    tagMesh.position.copy(tagLight.position);
-    this.group.add(tagMesh);
+    // Warm overhead lantern luminaire directly illuminating the dog companion model
+    const areaLight = new THREE.PointLight(0xfff0dd, 2.6, 12.0, 1.2);
+    areaLight.position.set(0, 2.2, 0);
+    this.group.add(areaLight);
   }
 
   /**

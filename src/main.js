@@ -180,12 +180,6 @@ class NuclearOpacityGame {
     if (this.dogCompanion.collider && this.mapLoader) {
       this.mapLoader.colliders.push(this.dogCompanion.collider);
     }
-    if (this.cullingSystem && this.dogCompanion.group) {
-      this.cullingSystem.registerOccludable('dog', this.dogCompanion.group, {
-        radius: 1.5,
-        sector: 'exterior'
-      });
-    }
   }
 
   _initEventListeners() {
@@ -287,11 +281,12 @@ class NuclearOpacityGame {
     if (!this.playerController) return;
     this.isInsideSector5 = false;
     this.playerController.isInsideSector5 = false;
-    // Warp right in front of dog at (-3.1, 6.46, 96.5), looking towards dog (-Z)
-    this.playerController.teleport(new THREE.Vector3(-3.1, 6.46, 96.5), 0.0);
-    if (this.dogCompanion) {
-      this.dogCompanion.interact();
+    if (this.dogCompanion && this.dogCompanion.group) {
+      this.dogCompanion.group.visible = true;
     }
+    // Warp ~2.1m in front of dog facing towards its front/face
+    this.playerController.teleport(new THREE.Vector3(-2.4, 6.46, 92.4));
+    this.playerController.lookAt(new THREE.Vector3(-3.1, 6.9, 94.4));
     const badge = document.querySelector('.sector-name');
     if (badge) {
       const original = badge.textContent;
@@ -600,9 +595,12 @@ class NuclearOpacityGame {
         this.mapLoader.update(delta, time);
       }
 
-      // 4.5. Update Dog Companion (AnimationMixer)
+      // 4.5. Update Dog Companion (AnimationMixer & Sector Visibility)
       if (this.dogCompanion) {
         this.dogCompanion.update(delta);
+        if (this.dogCompanion.group) {
+          this.dogCompanion.group.visible = !this.isInsideSector5;
+        }
       }
 
       // 5. Automated Frustum & Line-Of-Sight Occlusion Culling
