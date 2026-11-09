@@ -210,42 +210,32 @@ export class CullingSystem {
    * 
    * @param {Object} context
    * @param {boolean} context.isInsideSector5
+   * @param {boolean} [context.isInsideReactor]
    * @param {THREE.Group} context.mapGroup
    * @param {Sector5Interior} [context.sector5Interior]
+   * @param {ReactorInterior} [context.reactorInterior]
    * @param {THREE.Object3D[]} context.colliders
    */
-  update({ isInsideSector5, mapGroup, sector5Interior, colliders }) {
+  update({ isInsideSector5, isInsideReactor, mapGroup, sector5Interior, reactorInterior, colliders }) {
     this.frameIndex++;
     this.updateFrustum();
 
+    const isInsideAnyInterior = !!(isInsideSector5 || isInsideReactor);
+
     // 1. PORTAL & SECTOR OCCLUSION CULLING
-    // Completely hide and skip the non-active sector
+    // Sector 5 Interior Warehouse visibility
     if (sector5Interior && sector5Interior.group) {
-      if (!isInsideSector5) {
-        // Player is outside: Hide entire Sector 5 interior warehouse
-        if (sector5Interior.group.visible) {
-          sector5Interior.group.visible = false;
-        }
-      } else {
-        // Player is inside: Make interior warehouse visible
-        if (!sector5Interior.group.visible) {
-          sector5Interior.group.visible = true;
-        }
-      }
+      sector5Interior.group.visible = !!isInsideSector5;
     }
 
+    // Sector 02 Reactor Containment Complex visibility
+    if (reactorInterior && reactorInterior.group) {
+      reactorInterior.group.visible = !!isInsideReactor;
+    }
+
+    // Exterior facility map visibility
     if (mapGroup) {
-      if (isInsideSector5) {
-        // Player is inside: Hide the entire exterior map & perimeter fences
-        if (mapGroup.visible) {
-          mapGroup.visible = false;
-        }
-      } else {
-        // Player is outside: Make exterior map visible
-        if (!mapGroup.visible) {
-          mapGroup.visible = true;
-        }
-      }
+      mapGroup.visible = !isInsideAnyInterior;
     }
 
     // 2. REGISTERED PROPS / FURNITURE OCCLUSION CULLING (Distributed Round-Robin)

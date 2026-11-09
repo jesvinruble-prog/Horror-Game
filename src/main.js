@@ -23,6 +23,7 @@ class NuclearOpacityGame {
     this.isBlackout = false;
     this.isFreeCam = false;
     this.isInsideSector5 = false;
+    this.isInsideReactor = false;
     this.isTransitioning = false;
     this.cullingSystem = null;
     this.dogCompanion = null;
@@ -41,12 +42,11 @@ class NuclearOpacityGame {
     this.doorPrompt = document.getElementById('door-prompt');
     this.doorPromptText = document.querySelector('.door-prompt-text');
 
-    window.gameApp = this;
-
     this._initThree();
     this._initSystems();
     this._initEventListeners();
     this._startLoop();
+    window.gameApp = this;
   }
 
   _initThree() {
@@ -240,9 +240,6 @@ class NuclearOpacityGame {
         case 'KeyG':
           this.warpToDog();
           break;
-        case 'KeyJ':
-          this.warpToSector5();
-          break;
         case 'KeyM':
           this.toggleMobileControls();
           break;
@@ -285,7 +282,9 @@ class NuclearOpacityGame {
   warpToDog() {
     if (!this.playerController) return;
     this.isInsideSector5 = false;
+    this.isInsideReactor = false;
     this.playerController.isInsideSector5 = false;
+    this.playerController.isInsideReactor = false;
     if (this.dogCompanion && this.dogCompanion.group) {
       this.dogCompanion.group.visible = true;
     }
@@ -303,22 +302,46 @@ class NuclearOpacityGame {
     }
   }
 
-  warpToSector5() {
-    this.triggerWhiteScreenTransition(true);
-    setTimeout(() => {
-      if (this.playerController) {
-        this.playerController.teleport(new THREE.Vector3(400.0, 30.1, 397.0), 0.0, 0.0);
-      }
-    }, 250);
+  warpToSector5(targetPos = null, yaw = 0, pitch = 0) {
+    if (!this.playerController) return;
+    this.isInsideSector5 = true;
+    this.isInsideReactor = false;
+    this.playerController.isInsideSector5 = true;
+    this.playerController.isInsideReactor = false;
+    if (this.dogCompanion?.group) {
+      this.dogCompanion.group.visible = false;
+    }
+    if (this.mapLoader?.sector5Interior?.group) {
+      this.mapLoader.sector5Interior.group.visible = true;
+    }
+    if (this.mapLoader?.reactorInterior?.group) {
+      this.mapLoader.reactorInterior.group.visible = false;
+    }
+    const pos = targetPos || new THREE.Vector3(400.0, 30.1, 397.0);
+    this.playerController.teleport(pos, yaw, pitch);
+    const badge = document.querySelector('.sector-name');
+    if (badge) badge.textContent = 'SECTOR 05 - LOGISTICS DEPOT';
   }
 
-  warpToFusebox() {
-    this.triggerWhiteScreenTransition(true);
-    setTimeout(() => {
-      if (this.playerController) {
-        this.playerController.teleport(new THREE.Vector3(400.1, 30.1, 391.4), 0.0, 0.0);
-      }
-    }, 250);
+  warpToReactor(targetPos = null, yaw = -Math.PI / 2, pitch = 0) {
+    if (!this.playerController) return;
+    this.isInsideSector5 = false;
+    this.isInsideReactor = true;
+    this.playerController.isInsideSector5 = false;
+    this.playerController.isInsideReactor = true;
+    if (this.dogCompanion?.group) {
+      this.dogCompanion.group.visible = false;
+    }
+    if (this.mapLoader?.sector5Interior?.group) {
+      this.mapLoader.sector5Interior.group.visible = false;
+    }
+    if (this.mapLoader?.reactorInterior?.group) {
+      this.mapLoader.reactorInterior.group.visible = true;
+    }
+    const pos = targetPos || (this.mapLoader?.reactorInterior?.interiorSpawn || new THREE.Vector3(550.0 - 8.2, 30.1, 400.0 + 16.92));
+    this.playerController.teleport(pos, yaw, pitch);
+    const badge = document.querySelector('.sector-name');
+    if (badge) badge.textContent = 'SECTOR 02 // REACTOR CONTAINMENT COMPLEX';
   }
 
   toggleDebugMenu() {
@@ -363,7 +386,7 @@ class NuclearOpacityGame {
   }
 
   /**
-   * Proximity detection for Sector 5 exterior and interior doors.
+   * Proximity detection for Sector 5 and Sector 02 Reactor exterior and interior doors.
    * Prompts user and auto-triggers on physical touch/collision.
    */
   _checkDoorProximity() {
@@ -371,7 +394,7 @@ class NuclearOpacityGame {
 
     const playerPos = this.playerController.position;
 
-    if (!this.isInsideSector5) {
+    if (!this.isInsideSector5 && !this.isInsideReactor) {
       // 1. Check Dog Proximity
       if (this.dogCompanion) {
         const dogDist = this.dogCompanion.getDistanceTo(playerPos);
@@ -385,37 +408,36 @@ class NuclearOpacityGame {
         }
       }
 
-      // Exterior Door at Sector 5 Courtyard (Cube.008_black_0): X: 40.38, Y: 7.25, Z: 29.16
+      // 2. Exterior Door at Sector 5 Courtyard (X: 40.38, Y: 7.25, Z: 29.16)
       const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
-      const dist = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
+      const distSector5 = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
 
-      if (dist < 2.8) {
+      // 3. Exterior Door at Sector 02 Reactor Dome 1 Vestibule (X: 46.12, Y: 7.6, Z: 8.11)
+      const reactorDoorPos = this.mapLoader.reactorInterior?.exteriorDoorPos || new THREE.Vector3(46.12, 7.6, 8.11);
+      const distReactor = Math.hypot(playerPos.x - reactorDoorPos.x, playerPos.z - reactorDoorPos.z);
+
+      if (distSector5 < 2.8) {
         if (this.doorPrompt) {
           this.doorPrompt.classList.remove('hidden');
-          if (this.doorPromptText) this.doorPromptText.textContent = 'ENTER SECTOR 05 DEPOT';
+          if (this.doorPromptText) this.doorPromptText.textContent = 'ENTER SECTOR 05 DEPOT [E]';
         }
-        // If player physically touches the door (< 1.35m) -> auto trigger white screen transition!
-        if (dist < 1.35) {
-          this.triggerWhiteScreenTransition(true);
+        if (distSector5 < 1.35) {
+          this.triggerWhiteScreenTransition('sector5_interior');
+        }
+      } else if (distReactor < 2.8) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) this.doorPromptText.textContent = 'ENTER REACTOR CONTAINMENT [E]';
+        }
+        if (distReactor < 1.35) {
+          this.triggerWhiteScreenTransition('reactor_interior');
         }
       } else {
         if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
           this.doorPrompt.classList.add('hidden');
         }
       }
-    } else {
-      // Sector 5 Fusebox interaction prompt
-      if (this.mapLoader.sector5Interior) {
-        const fbDist = this.mapLoader.sector5Interior.getDistanceToFusebox(playerPos);
-        if (fbDist < 2.8) {
-          if (this.doorPrompt) {
-            this.doorPrompt.classList.remove('hidden');
-            if (this.doorPromptText) this.doorPromptText.textContent = 'INSPECT BREAKER FUSEBOX [E]';
-          }
-          return;
-        }
-      }
-
+    } else if (this.isInsideSector5) {
       // Interior Exit Door at Sector 5 Warehouse: X: 400.0, Y: 31.2, Z: 411.6
       const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
@@ -423,11 +445,28 @@ class NuclearOpacityGame {
       if (dist < 2.8) {
         if (this.doorPrompt) {
           this.doorPrompt.classList.remove('hidden');
-          if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO COURTYARD';
+          if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO COURTYARD [E]';
         }
-        // If player physically touches the interior door (< 1.35m) -> auto trigger return transition!
         if (dist < 1.35) {
-          this.triggerWhiteScreenTransition(false);
+          this.triggerWhiteScreenTransition('sector5_exterior');
+        }
+      } else {
+        if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
+          this.doorPrompt.classList.add('hidden');
+        }
+      }
+    } else if (this.isInsideReactor) {
+      // Interior Exit Door at Sector 02 Reactor Dome 1 Airlock (X: 538.5, Y: 31.2, Z: 416.92)
+      const intDoorPos = this.mapLoader.reactorInterior?.interiorDoorPos || new THREE.Vector3(550.0 - 11.5, 31.2, 400.0 + 16.92);
+      const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
+
+      if (dist < 2.8) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO FACILITY GROUNDS [E]';
+        }
+        if (dist < 1.35) {
+          this.triggerWhiteScreenTransition('reactor_exterior');
         }
       } else {
         if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
@@ -444,7 +483,7 @@ class NuclearOpacityGame {
     if (this.isTransitioning || !this.playerController) return;
     const playerPos = this.playerController.position;
 
-    if (!this.isInsideSector5) {
+    if (!this.isInsideSector5 && !this.isInsideReactor) {
       if (this.dogCompanion) {
         const dogDist = this.dogCompanion.getDistanceTo(playerPos);
         if (dogDist < 3.2) {
@@ -458,26 +497,29 @@ class NuclearOpacityGame {
       }
 
       const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
-      const dist = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
-      if (dist < 3.2) {
-        this.triggerWhiteScreenTransition(true);
-      }
-    } else {
-      if (this.mapLoader.sector5Interior) {
-        const fbDist = this.mapLoader.sector5Interior.getDistanceToFusebox(playerPos);
-        if (fbDist < 2.8) {
-          this.mapLoader.sector5Interior.interactFusebox();
-          if (this.doorPromptText) {
-            this.doorPromptText.textContent = 'BREAKER PANEL CYCLED [E]';
-          }
-          return;
-        }
+      const distSector5 = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
+      if (distSector5 < 3.2) {
+        this.triggerWhiteScreenTransition('sector5_interior');
+        return;
       }
 
+      const reactorDoorPos = this.mapLoader.reactorInterior?.exteriorDoorPos || new THREE.Vector3(46.12, 7.6, 8.11);
+      const distReactor = Math.hypot(playerPos.x - reactorDoorPos.x, playerPos.z - reactorDoorPos.z);
+      if (distReactor < 3.2) {
+        this.triggerWhiteScreenTransition('reactor_interior');
+        return;
+      }
+    } else if (this.isInsideSector5) {
       const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
       if (dist < 3.2) {
-        this.triggerWhiteScreenTransition(false);
+        this.triggerWhiteScreenTransition('sector5_exterior');
+      }
+    } else if (this.isInsideReactor) {
+      const intDoorPos = this.mapLoader.reactorInterior?.interiorDoorPos || new THREE.Vector3(550.0 - 11.5, 31.2, 400.0 + 16.92);
+      const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
+      if (dist < 3.2) {
+        this.triggerWhiteScreenTransition('reactor_exterior');
       }
     }
   }
@@ -485,9 +527,9 @@ class NuclearOpacityGame {
   /**
    * White Screen Flash Transition:
    * Flashes screen pure white for exactly 0.2s (200ms) as requested, moves player, and fades in.
-   * @param {boolean} toInterior - True if entering Sector 5, False if exiting to courtyard
+   * @param {string|boolean} targetDest - Target sector destination
    */
-  triggerWhiteScreenTransition(toInterior) {
+  triggerWhiteScreenTransition(targetDest) {
     if (this.isTransitioning) return;
     this.isTransitioning = true;
 
@@ -504,22 +546,42 @@ class NuclearOpacityGame {
 
     // 4. Hold white screen for 0.2 seconds (200ms)
     setTimeout(() => {
-      if (toInterior) {
+      const badge = document.querySelector('.sector-name');
+
+      if (targetDest === 'sector5_interior' || targetDest === true) {
         this.isInsideSector5 = true;
+        this.isInsideReactor = false;
         this.playerController.isInsideSector5 = true;
+        this.playerController.isInsideReactor = false;
         const targetPos = this.mapLoader.sector5Interior?.interiorSpawn || new THREE.Vector3(400.0, 30.1, 409.5);
         this.playerController.teleport(targetPos, 0.0);
-
-        const badge = document.querySelector('.sector-name');
         if (badge) badge.textContent = 'SECTOR 05 - LOGISTICS DEPOT';
         console.log('Entered Sector 5 Interior Warehouse at (400, 30, 409.5)');
+      } else if (targetDest === 'reactor_interior') {
+        this.isInsideSector5 = false;
+        this.isInsideReactor = true;
+        this.playerController.isInsideSector5 = false;
+        this.playerController.isInsideReactor = true;
+        const targetPos = this.mapLoader.reactorInterior?.interiorSpawn || new THREE.Vector3(550.0 - 8.2, 30.1, 400.0 + 16.92);
+        this.playerController.teleport(targetPos, -Math.PI / 2);
+        if (badge) badge.textContent = 'SECTOR 02 // REACTOR CONTAINMENT COMPLEX';
+        console.log('Entered Sector 02 Reactor Complex at (541.8, 30.1, 416.92)');
+      } else if (targetDest === 'reactor_exterior') {
+        this.isInsideSector5 = false;
+        this.isInsideReactor = false;
+        this.playerController.isInsideSector5 = false;
+        this.playerController.isInsideReactor = false;
+        const returnPos = this.mapLoader.reactorInterior?.exteriorReturnPos || new THREE.Vector3(43.5, 6.46, 8.11);
+        this.playerController.teleport(returnPos, -Math.PI / 2);
+        if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
+        console.log('Exited Sector 02 to Grounds at (43.5, 6.46, 8.11)');
       } else {
         this.isInsideSector5 = false;
+        this.isInsideReactor = false;
         this.playerController.isInsideSector5 = false;
+        this.playerController.isInsideReactor = false;
         const returnPos = this.mapLoader.sector5Interior?.exteriorReturnPos || new THREE.Vector3(40.38, 6.46, 31.2);
         this.playerController.teleport(returnPos, Math.PI);
-
-        const badge = document.querySelector('.sector-name');
         if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
         console.log('Exited Sector 5 to Courtyard at (40.38, 6.46, 31.2)');
       }
@@ -528,8 +590,10 @@ class NuclearOpacityGame {
       if (this.cullingSystem) {
         this.cullingSystem.update({
           isInsideSector5: this.isInsideSector5,
+          isInsideReactor: this.isInsideReactor,
           mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
           sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
+          reactorInterior: this.mapLoader ? this.mapLoader.reactorInterior : null,
           colliders: this.mapLoader ? this.mapLoader.colliders : []
         });
       }
@@ -574,7 +638,7 @@ class NuclearOpacityGame {
       let barPct = 6;
       let isHighRad = false;
 
-      // Elevated radiation detection when near Sector 5 radioactive barrels
+      // Elevated radiation detection when near Sector 5 radioactive barrels or Sector 2 Reactor / Spent Fuel
       if (this.isInsideSector5 && this.mapLoader.sector5Interior) {
         const radDist = this.mapLoader.sector5Interior.getDistanceToRadiationHotspot(this.playerController.position);
         if (radDist < 7.0) {
@@ -587,6 +651,23 @@ class NuclearOpacityGame {
           if (Math.random() < intensity * 0.40) {
             this.audioManager.playGeigerClick(radDist);
           }
+        }
+      } else if (this.isInsideReactor) {
+        const pPos = this.playerController.position;
+        const distCore = Math.hypot(pPos.x - 550.0, pPos.z - 416.92);
+        const distFuel = Math.hypot(pPos.x - 550.0, pPos.z - 383.08);
+        const minDist = Math.min(distCore, distFuel);
+        if (minDist < 10.0) {
+          const intensity = Math.max(0, 1.0 - (minDist / 10.0));
+          cpm = 65 + Math.floor(intensity * 380 + Math.random() * 25);
+          barPct = Math.min(100, Math.round(18 + intensity * 78));
+          isHighRad = true;
+          if (Math.random() < 0.15 + intensity * 0.45) {
+            this.audioManager.playGeigerClick(minDist);
+          }
+        } else {
+          cpm = 45 + Math.floor(Math.random() * 12);
+          barPct = 14;
         }
       }
 
@@ -645,7 +726,7 @@ class NuclearOpacityGame {
       if (this.dogCompanion) {
         this.dogCompanion.update(delta);
         if (this.dogCompanion.group) {
-          this.dogCompanion.group.visible = !this.isInsideSector5;
+          this.dogCompanion.group.visible = !this.isInsideSector5 && !this.isInsideReactor;
         }
       }
 
@@ -654,8 +735,10 @@ class NuclearOpacityGame {
       if (this.cullingSystem) {
         this.cullingSystem.update({
           isInsideSector5: this.isInsideSector5,
+          isInsideReactor: this.isInsideReactor,
           mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
           sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
+          reactorInterior: this.mapLoader ? this.mapLoader.reactorInterior : null,
           colliders: this.mapLoader ? this.mapLoader.colliders : []
         });
       }

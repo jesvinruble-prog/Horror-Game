@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Sector5Interior } from './Sector5Interior.js';
+import { ReactorInterior } from './ReactorInterior.js';
 
 export class MapLoader {
   constructor(scene) {
@@ -40,6 +41,9 @@ export class MapLoader {
     this.sector5DoorMesh = null;
     this.sector5DoorMat = null;
     this.sector5DoorLight = null;
+
+    // Sector 02 Reactor Containment Complex Abyss Interior
+    this.reactorInterior = null;
 
     // Catwalk mesh list for footstep audio determination
     this.catwalkMeshes = new Set();
@@ -270,12 +274,11 @@ export class MapLoader {
 
     this.mapGroup.add(doorPortalGroup);
 
-    // 3.55. Architectural Foundation Plinths & Stem Walls
-    // Permanently seals all floating gaps beneath facility buildings, generator halls, and structures
-    this._sealStructureFoundations(model, detectedGrassY);
-
     // 3.6. Build Sector 5 Interior warehouse out in the abyss (X: 400, Y: 30, Z: 400)
     this.sector5Interior = new Sector5Interior(this.scene, this.colliders);
+
+    // 3.7. Build Sector 02 Reactor Containment Complex out in the abyss (X: 550, Y: 30, Z: 400)
+    this.reactorInterior = new ReactorInterior(this.scene, this.colliders);
 
     // 4. Atmospheric lighting & beacons
     this._addAtmosphericProps();
@@ -285,191 +288,6 @@ export class MapLoader {
 
     // 6. Deploy 3D blood splatter model and environmental decals across the abandoned facility
     this._loadAndPlaceBloodSplatters(detectedGrassY);
-  }
-
-  /**
-   * Seals gaps beneath all facility buildings, annexes, electrical substations,
-   * fuel bays, perimeter walls, and cargo containers by constructing solid,
-   * realistic industrial concrete foundation plinths that embed deeply into the ground.
-   * @param {THREE.Group} model
-   * @param {number} baseGroundY
-   */
-  _sealStructureFoundations(model, baseGroundY) {
-    const foundationGroup = new THREE.Group();
-    foundationGroup.name = 'FacilityFoundationPlinths';
-
-    const foundationMat = new THREE.MeshStandardMaterial({
-      color: 0x363d45,
-      roughness: 0.88,
-      metalness: 0.08,
-      name: 'IndustrialFoundationConcrete'
-    });
-
-    // Curated primary facility building structures that had floating gaps in the source model
-    const curatedStructures = [
-      // Generator Annex Building (Cube040 - shown in user images image_07673089.png and image_dbcf84f8.png)
-      // Original wall base sat at Y = 6.921 with a 0.49m gap above grass at Y = 6.43
-      {
-        name: 'GeneratorBuilding_Cube040_Foundation',
-        minX: 16.50, maxX: 29.38,
-        minZ: -57.75, maxZ: 22.25,
-        topY: 7.10,
-        bottomY: 5.20
-      },
-      // Electrical Transformer Substation / Switchgear (Cube073)
-      // Original base sat at Y = 7.518 with a 1.09m gap above grass at Y = 6.43
-      {
-        name: 'TransformerSubstation_Cube073_Foundation',
-        minX: 46.80, maxX: 53.20,
-        minZ: 43.40, maxZ: 46.90,
-        topY: 7.68,
-        bottomY: 5.20
-      },
-      // Spent Fuel Pool & Maintenance Bay North (piscine_et_maintenance_réacteur_B)
-      // Base sat at Y = 6.606 with gap above ground at Y = 6.364
-      {
-        name: 'SpentFuelBay_North_Foundation',
-        minX: -7.00, maxX: 28.20,
-        minZ: 2.60, maxZ: 21.10,
-        topY: 6.78,
-        bottomY: 5.20
-      },
-      // Spent Fuel Pool & Maintenance Bay South (piscine_et_maintenance_réacteur_B001)
-      {
-        name: 'SpentFuelBay_South_Foundation',
-        minX: -7.00, maxX: 28.20,
-        minZ: -33.90, maxZ: -15.40,
-        topY: 6.78,
-        bottomY: 5.20
-      },
-      // West Perimeter Retaining Wall (Cube049)
-      {
-        name: 'WestPerimeterWall_Cube049_Foundation',
-        minX: -64.75, maxX: -64.05,
-        minZ: -36.10, maxZ: 125.80,
-        topY: 6.78,
-        bottomY: 5.20
-      },
-      // North-West Perimeter Retaining Wall (Cube050)
-      {
-        name: 'NorthWestPerimeterWall_Cube050_Foundation',
-        minX: -64.75, maxX: -64.05,
-        minZ: -129.00, maxZ: -57.50,
-        topY: 6.78,
-        bottomY: 5.20
-      },
-      // Outer Security Retaining Wall (Cube007)
-      {
-        name: 'OuterSecurityWall_Cube007_Foundation',
-        minX: -65.30, maxX: -64.90,
-        minZ: -36.10, maxZ: 118.30,
-        topY: 6.80,
-        bottomY: 5.20
-      },
-      // Outer Security Retaining Wall North (Cube009)
-      {
-        name: 'OuterSecurityWall_Cube009_Foundation',
-        minX: -65.30, maxX: -64.90,
-        minZ: -128.70, maxZ: -64.10,
-        topY: 6.80,
-        bottomY: 5.20
-      },
-      // Cargo Storage Containers on West Exterior Walkway (Cube012, 013, 014, 016, 028, 037, 038, 039)
-      {
-        name: 'CargoContainer_Pads_Row1',
-        minX: -43.2, maxX: -15.8,
-        minZ: 53.5, maxZ: 56.1,
-        topY: 6.55,
-        bottomY: 5.20
-      },
-      {
-        name: 'CargoContainer_Pads_Row2',
-        minX: -40.6, maxX: -13.8,
-        minZ: 56.0, maxZ: 58.4,
-        topY: 6.55,
-        bottomY: 5.20
-      },
-      // Delivery Truck Parking Concrete Pads (Courtyard Logistics)
-      {
-        name: 'LogisticsTruck_Pads_Courtyard',
-        minX: 12.0, maxX: 22.2,
-        minZ: 46.0, maxZ: 70.8,
-        topY: 6.48,
-        bottomY: 5.20
-      },
-      // Delivery Depot Side Truck Pad
-      {
-        name: 'LogisticsTruck_Pads_Depot',
-        minX: 17.4, maxX: 25.4,
-        minZ: 33.2, maxZ: 43.0,
-        topY: 6.48,
-        bottomY: 5.20
-      }
-    ];
-
-    curatedStructures.forEach((item) => {
-      const width = item.maxX - item.minX;
-      const depth = item.maxZ - item.minZ;
-      const height = item.topY - item.bottomY;
-      const centerX = (item.minX + item.maxX) / 2;
-      const centerZ = (item.minZ + item.maxZ) / 2;
-      const centerY = (item.topY + item.bottomY) / 2;
-
-      const geo = new THREE.BoxGeometry(width, height, depth);
-      const mesh = new THREE.Mesh(geo, foundationMat);
-      mesh.name = item.name;
-      mesh.position.set(centerX, centerY, centerZ);
-      mesh.castShadow = true;
-      mesh.receiveShadow = true;
-      foundationGroup.add(mesh);
-      this.colliders.push(mesh);
-    });
-
-    // Dynamic scanning pass: Automatically detects any remaining mesh whose bottom sits above terrain ground
-    // and builds form-fitting foundations
-    const sealedParents = new Set([
-      'Cube040', 'Cube073', 'piscine_et_maintenance_réacteur_B',
-      'piscine_et_maintenance_réacteur_B001', 'Cube049', 'Cube050',
-      'Cube007', 'Cube009', 'Cube012', 'Cube013', 'Cube014',
-      'Cube016', 'Cube028', 'Cube037', 'Cube038', 'Cube039',
-      'camion003', 'camion004', 'camion005', 'camion006', 'camion007'
-    ]);
-
-    model.traverse((child) => {
-      if (!child.isMesh || !child.visible) return;
-      if (child.name.includes('fence') || child.name.includes('blood') || child.name.includes('Cylinder') || child.name.includes('Icosphere')) return;
-      if (child.parent && sealedParents.has(child.parent.name)) return;
-
-      const box = new THREE.Box3().setFromObject(child);
-      const sx = box.max.x - box.min.x;
-      const sz = box.max.z - box.min.z;
-      // Only process architectural objects with physical area
-      if (sx < 2.0 || sz < 2.0) return;
-      if (box.min.x < -120 || box.max.x > 120 || box.min.z < -150 || box.max.z > 150) return;
-
-      // Check if elevated between ground and ceiling
-      if (box.min.y > baseGroundY + 0.05 && box.min.y < 8.5) {
-        const topY = box.min.y + 0.10;
-        const bottomY = 5.60;
-        const width = sx + 0.04;
-        const depth = sz + 0.04;
-        const height = topY - bottomY;
-        const centerX = (box.min.x + box.max.x) / 2;
-        const centerZ = (box.min.z + box.max.z) / 2;
-        const centerY = (topY + bottomY) / 2;
-
-        const dynGeo = new THREE.BoxGeometry(width, height, depth);
-        const dynMesh = new THREE.Mesh(dynGeo, foundationMat);
-        dynMesh.name = `AutoFoundation_${child.name}`;
-        dynMesh.position.set(centerX, centerY, centerZ);
-        dynMesh.castShadow = true;
-        dynMesh.receiveShadow = true;
-        foundationGroup.add(dynMesh);
-        this.colliders.push(dynMesh);
-      }
-    });
-
-    this.mapGroup.add(foundationGroup);
   }
 
   _tunePbrMaterial(mat) {
@@ -1043,49 +861,7 @@ export class MapLoader {
     const fenceGroup = new THREE.Group();
     fenceGroup.name = 'PerimeterFenceSystem';
 
-    // 0. Continuous Reinforced Concrete Foundation Footing / Grade Beam
-    // Bridges any terrain boundary edge variations and eliminates any gaps under or behind the fence
-    const footingMat = new THREE.MeshStandardMaterial({
-      color: 0x333b45,
-      roughness: 0.90,
-      metalness: 0.10
-    });
-    const footingDepth = 0.8;
-    const footingWidth = 2.0; // 1m on either side of fence center line
-    const footingY = groundY - 0.35; // Extends from groundY - 0.75 up to groundY + 0.05
 
-    const northFooting = new THREE.Mesh(
-      new THREE.BoxGeometry(widthX + footingWidth * 2, footingDepth, footingWidth),
-      footingMat
-    );
-    northFooting.position.set((minX + maxX) / 2, footingY, minZ);
-    northFooting.receiveShadow = true;
-
-    const southFooting = new THREE.Mesh(
-      new THREE.BoxGeometry(widthX + footingWidth * 2, footingDepth, footingWidth),
-      footingMat
-    );
-    southFooting.position.set((minX + maxX) / 2, footingY, maxZ);
-    southFooting.receiveShadow = true;
-
-    const westFooting = new THREE.Mesh(
-      new THREE.BoxGeometry(footingWidth, footingDepth, widthZ + footingWidth * 2),
-      footingMat
-    );
-    westFooting.position.set(minX, footingY, (minZ + maxZ) / 2);
-    westFooting.receiveShadow = true;
-
-    const eastFooting = new THREE.Mesh(
-      new THREE.BoxGeometry(footingWidth, footingDepth, widthZ + footingWidth * 2),
-      footingMat
-    );
-    eastFooting.position.set(maxX, footingY, (minZ + maxZ) / 2);
-    eastFooting.receiveShadow = true;
-
-    [northFooting, southFooting, westFooting, eastFooting].forEach((f) => {
-      fenceGroup.add(f);
-      this.colliders.push(f);
-    });
 
     // 1. Calculate transformation matrices for all 4 sides and 4 corners
     const matrices = [];
@@ -1726,6 +1502,11 @@ export class MapLoader {
     // Update Sector 5 interior warehouse lights and radiation effects
     if (this.sector5Interior) {
       this.sector5Interior.update(delta, time);
+    }
+
+    // Update Sector 02 Reactor Containment Complex lights and radiation effects
+    if (this.reactorInterior) {
+      this.reactorInterior.update(delta, time);
     }
   }
 }

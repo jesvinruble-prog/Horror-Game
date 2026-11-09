@@ -56,6 +56,7 @@ export class PlayerController {
     this.isMoving = false;
     this.isFreeCam = false;
     this.isInsideSector5 = false;
+    this.isInsideReactor = false;
     this.onInteractPressed = null;
 
     // Footstep distance tracker
@@ -346,6 +347,10 @@ export class PlayerController {
         // Stops player cleanly at the front impact rail of the pallet racks with zero gap and zero teleporting
         this.position.x = Math.max(392.2, Math.min(406.85, this.position.x));
         this.position.z = Math.max(389.2, Math.min(410.8, this.position.z));
+      } else if (this.isInsideReactor) {
+        // Sector 02 Reactor Complex broad envelope clamp (Origin: 550, 30, 400)
+        this.position.x = Math.max(538.0, Math.min(560.0, this.position.x));
+        this.position.z = Math.max(372.0, Math.min(428.0, this.position.z));
       } else {
         // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
         const minX = this.mapLoader?.usingFallback ? -122 : -76.6;
@@ -370,9 +375,9 @@ export class PlayerController {
 
     // Ground raycast for elevation snap (steps, ramps, catwalks)
     if (!this.isFreeCam) {
-      if (this.isInsideSector5) {
-        // Sector 5 warehouse floor is flat reinforced concrete at Y = 30.1
-        // Rigid floor lock: player stays grounded on the floor and can NEVER climb or get stuck on barrels/props
+      if (this.isInsideSector5 || this.isInsideReactor) {
+        // Flat reinforced concrete floor at Y = 30.1
+        // Rigid floor lock: player stays cleanly grounded with zero jitter
         this.position.y = 30.1;
       } else {
         this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
@@ -441,16 +446,50 @@ export class PlayerController {
         return true; // Collision with radioactive staging bund & barrels!
       }
 
-      // c) Logistics Office Booth Partition Walls
-      // Office booth center (393.8, 395.5), width 4.2 (X: [391.7, 395.9]), length 5.0 (Z: [393.0, 398.0])
-      const officeMinX = 391.7 - radius;
-      const officeMaxX = 395.9 + radius;
-      const officeMinZ = 393.0 - radius;
-      const officeMaxZ = 398.0 + radius;
-      if (targetX >= officeMinX && targetX <= officeMaxX && targetZ >= officeMinZ && targetZ <= officeMaxZ) {
-        const isDoorway = targetX >= 392.8 && targetX <= 394.4 && targetZ >= 397.4;
-        if (!isDoorway) {
-          return true; // Collision with office partition walls!
+      // c) Sector 5 North Wall Fusebox (X: 400.1, Z: 389.2)
+      if (targetX >= 399.2 && targetX <= 401.0 && targetZ <= 389.8) {
+        return true;
+      }
+    }
+
+    // 2. Direct solid volumetric hitboxes when inside Sector 02 Reactor Complex
+    if (this.isInsideReactor) {
+      const localX = targetX - 550.0;
+      const localZ = targetZ - 400.0;
+
+      // Check navigable zones:
+      // a) Entrance Vestibule
+      const inVestibule = localX >= -12.1 && localX <= -9.4 && Math.abs(localZ - 16.92) <= 1.55;
+      // b) Dome 1 Chamber (radius 9.4m)
+      const distDome1 = Math.hypot(localX, localZ - 16.92);
+      const inDome1 = distDome1 <= 9.4;
+      // c) Connecting Transfer Hallway
+      const inHallway = Math.abs(localX) <= 2.5 && Math.abs(localZ) <= 8.2;
+      // d) Dome 2 Chamber (radius 9.4m)
+      const distDome2 = Math.hypot(localX, localZ - (-16.92));
+      const inDome2 = distDome2 <= 9.4;
+
+      // If not inside any interior room space -> solid containment wall!
+      if (!inVestibule && !inDome1 && !inHallway && !inDome2) {
+        return true;
+      }
+
+      // Dome 1: Biological Shield & Reactor Core Pit (radius 2.9m)
+      if (distDome1 < 2.9) {
+        return true;
+      }
+
+      // Dome 1: Reactor Control Desk along East wall
+      if (localX >= 7.2 && localX <= 9.2 && Math.abs(localZ - 16.92) <= 1.9) {
+        return true;
+      }
+
+      // Dome 2: Spent Fuel Pool curbs (width 5.2m, length 8.2m)
+      // Walkable inspection bridge passes through center (|dz| <= 0.65)
+      const dzPool = Math.abs(localZ - (-16.92));
+      if (Math.abs(localX) <= 2.85 && dzPool <= 4.35) {
+        if (dzPool > 0.65) {
+          return true; // Curb / pool barrier collision
         }
       }
     }
