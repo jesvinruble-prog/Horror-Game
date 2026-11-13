@@ -64,6 +64,17 @@ export class ReactorInterior {
     this._buildDome2Chamber();
     this._buildEntranceAirlockVestibule();
 
+    // Ambient and directional lighting for full visibility inside the twin containment domes
+    const reactorAmbient = new THREE.AmbientLight(0xd1d5db, 0.55);
+    reactorAmbient.name = 'ReactorComplexAmbientLight';
+    this.group.add(reactorAmbient);
+
+    const reactorDir = new THREE.DirectionalLight(0xffedd5, 0.60);
+    reactorDir.position.set(4.0, this.domeHeight - 2, 0);
+    reactorDir.target.position.set(0, 2.0, 0);
+    this.group.add(reactorDir);
+    this.group.add(reactorDir.target);
+
     // Ensure all meshes have hardware frustum culling and bounding volumes computed
     this.group.traverse((child) => {
       if (child.isMesh) {

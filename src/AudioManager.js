@@ -21,6 +21,13 @@ export class AudioManager {
 
     // Heartbeat tracking
     this.lastHeartbeatTime = 0;
+
+    // Sector 03 Turbine Hall Procedural Sound Nodes
+    this.turbineHumOsc1 = null;
+    this.turbineHumOsc2 = null;
+    this.turbineNoiseSrc = null;
+    this.turbineGain = null;
+    this.isTurbineAudioActive = false;
   }
 
   /**
@@ -459,6 +466,92 @@ export class AudioManager {
 
     subOsc.start(now);
     subOsc.stop(now + 0.22);
+  }
+
+  /**
+   * Sector 03 Turbine Hall - Procedural 1200 MW Turbogenerator Ambience
+   * Deep 50Hz/100Hz electromagnetic rotor hum with high-pressure steam flow hiss.
+   * @param {boolean} active
+   */
+  setTurbineAmbience(active) {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    if (active) {
+      if (this.isTurbineAudioActive) return;
+      this.isTurbineAudioActive = true;
+
+      this.turbineGain = this.ctx.createGain();
+      this.turbineGain.gain.setValueAtTime(0.001, now);
+      this.turbineGain.gain.exponentialRampToValueAtTime(0.35, now + 0.5);
+      this.turbineGain.connect(this.masterGain);
+
+      // 1. Fundamental 50Hz generator electromagnetic hum
+      this.turbineHumOsc1 = this.ctx.createOscillator();
+      this.turbineHumOsc1.type = 'sawtooth';
+      this.turbineHumOsc1.frequency.setValueAtTime(50.0, now);
+
+      // Lowpass filter to muffle the harsh harmonics into deep mechanical power
+      const filter1 = this.ctx.createBiquadFilter();
+      filter1.type = 'lowpass';
+      filter1.frequency.setValueAtTime(160, now);
+
+      this.turbineHumOsc1.connect(filter1);
+      filter1.connect(this.turbineGain);
+      this.turbineHumOsc1.start(now);
+
+      // 2. 100Hz secondary electromagnetic harmonic
+      this.turbineHumOsc2 = this.ctx.createOscillator();
+      this.turbineHumOsc2.type = 'sine';
+      this.turbineHumOsc2.frequency.setValueAtTime(100.0, now);
+
+      const gain2 = this.ctx.createGain();
+      gain2.gain.setValueAtTime(0.20, now);
+      this.turbineHumOsc2.connect(gain2);
+      gain2.connect(this.turbineGain);
+      this.turbineHumOsc2.start(now);
+
+      // 3. Continuous high-pressure superheated steam flow hiss
+      const noiseBuffer = this._createWhiteNoiseBuffer(2.0);
+      if (noiseBuffer) {
+        this.turbineNoiseSrc = this.ctx.createBufferSource();
+        this.turbineNoiseSrc.buffer = noiseBuffer;
+        this.turbineNoiseSrc.loop = true;
+
+        const steamFilter = this.ctx.createBiquadFilter();
+        steamFilter.type = 'bandpass';
+        steamFilter.frequency.setValueAtTime(950, now);
+        steamFilter.Q.setValueAtTime(1.5, now);
+
+        const steamGain = this.ctx.createGain();
+        steamGain.gain.setValueAtTime(0.12, now);
+
+        this.turbineNoiseSrc.connect(steamFilter);
+        steamFilter.connect(steamGain);
+        steamGain.connect(this.turbineGain);
+        this.turbineNoiseSrc.start(now);
+      }
+    } else {
+      if (!this.isTurbineAudioActive) return;
+      this.isTurbineAudioActive = false;
+
+      if (this.turbineGain) {
+        this.turbineGain.gain.setValueAtTime(this.turbineGain.gain.value, now);
+        this.turbineGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+        setTimeout(() => {
+          try {
+            if (this.turbineHumOsc1) { this.turbineHumOsc1.stop(); this.turbineHumOsc1.disconnect(); }
+            if (this.turbineHumOsc2) { this.turbineHumOsc2.stop(); this.turbineHumOsc2.disconnect(); }
+            if (this.turbineNoiseSrc) { this.turbineNoiseSrc.stop(); this.turbineNoiseSrc.disconnect(); }
+            if (this.turbineGain) { this.turbineGain.disconnect(); }
+          } catch {}
+          this.turbineHumOsc1 = null;
+          this.turbineHumOsc2 = null;
+          this.turbineNoiseSrc = null;
+          this.turbineGain = null;
+        }, 450);
+      }
+    }
   }
 }
 

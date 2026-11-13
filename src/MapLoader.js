@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { Sector5Interior } from './Sector5Interior.js';
 import { ReactorInterior } from './ReactorInterior.js';
+import { TurbineInterior } from './TurbineInterior.js';
 
 export class MapLoader {
   constructor(scene) {
@@ -26,6 +27,8 @@ export class MapLoader {
     // Multiple outdoor spawn vantage points outside all structures
     this.outdoorSpawns = [
       { name: 'South Delivery Courtyard', pos: new THREE.Vector3(35, 6.46, 65), yaw: -0.1 },
+      { name: 'Sector 03 Turbine Hall Door', pos: new THREE.Vector3(-12.5, 6.46, -14.8), yaw: -Math.PI / 2 },
+      { name: 'Sector 02 Reactor Dome Door', pos: new THREE.Vector3(42.5, 6.46, 8.11), yaw: -Math.PI / 2 },
       { name: 'Main Gate Access Road', pos: new THREE.Vector3(0, 6.46, 95), yaw: 0.0 },
       { name: 'East Transformer Perimeter', pos: new THREE.Vector3(45, 6.46, 25), yaw: -Math.PI / 4 },
       { name: 'West Exterior Walkway', pos: new THREE.Vector3(-35, 6.46, 70), yaw: 0.1 }
@@ -44,6 +47,9 @@ export class MapLoader {
 
     // Sector 02 Reactor Containment Complex Abyss Interior
     this.reactorInterior = null;
+
+    // Sector 03 Turbine Generator Hall Abyss Interior
+    this.turbineInterior = null;
 
     // Catwalk mesh list for footstep audio determination
     this.catwalkMeshes = new Set();
@@ -279,6 +285,9 @@ export class MapLoader {
 
     // 3.7. Build Sector 02 Reactor Containment Complex out in the abyss (X: 550, Y: 30, Z: 400)
     this.reactorInterior = new ReactorInterior(this.scene, this.colliders);
+
+    // 3.8. Build Sector 03 Turbine Generator Hall out in the abyss (X: 700, Y: 30, Z: 400)
+    this.turbineInterior = new TurbineInterior(this.scene, this.colliders);
 
     // 4. Atmospheric lighting & beacons
     this._addAtmosphericProps();
@@ -1507,6 +1516,11 @@ export class MapLoader {
     // Update Sector 02 Reactor Containment Complex lights and radiation effects
     if (this.reactorInterior) {
       this.reactorInterior.update(delta, time);
+    }
+
+    // Update Sector 03 Turbine Generator Hall dynamic lights and telemetry
+    if (this.turbineInterior) {
+      this.turbineInterior.update(delta, time);
     }
   }
 }

@@ -57,6 +57,7 @@ export class PlayerController {
     this.isFreeCam = false;
     this.isInsideSector5 = false;
     this.isInsideReactor = false;
+    this.isInsideSector3 = false;
     this.onInteractPressed = null;
 
     // Footstep distance tracker
@@ -351,6 +352,10 @@ export class PlayerController {
         // Sector 02 Reactor Complex broad envelope clamp (Origin: 550, 30, 400)
         this.position.x = Math.max(538.0, Math.min(560.0, this.position.x));
         this.position.z = Math.max(372.0, Math.min(428.0, this.position.z));
+      } else if (this.isInsideSector3) {
+        // Sector 03 Turbine Generator Hall envelope clamp (Origin: 700, 30, 400; 28m x 48m + south vestibule)
+        this.position.x = Math.max(686.9, Math.min(713.1, this.position.x));
+        this.position.z = Math.max(372.5, Math.min(423.1, this.position.z));
       } else {
         // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
         const minX = this.mapLoader?.usingFallback ? -122 : -76.6;
@@ -379,6 +384,25 @@ export class PlayerController {
         // Flat reinforced concrete floor at Y = 30.1
         // Rigid floor lock: player stays cleanly grounded with zero jitter
         this.position.y = 30.1;
+      } else if (this.isInsideSector3) {
+        // Multi-level Turbine Hall (Ground floor 30.1, Elevated Pedestal 31.9, Stairs, Catwalks)
+        this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
+        this.floorRaycaster.ray.origin.copy(this._groundProbePos);
+
+        const intersects = this.floorRaycaster.intersectObjects(this.mapLoader.colliders, true);
+        if (intersects.length > 0) {
+          const hit = intersects[0];
+          this.lastGroundMesh = hit.object;
+          const targetGroundY = hit.point.y;
+          if (targetGroundY - this.position.y <= 0.55) {
+            this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 18, delta);
+          }
+        } else {
+          this.position.y = THREE.MathUtils.damp(this.position.y, 30.1, 12, delta);
+        }
+        if (this.position.y < 30.0) {
+          this.position.y = 30.1;
+        }
       } else {
         this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
         this.floorRaycaster.ray.origin.copy(this._groundProbePos);
@@ -516,6 +540,10 @@ export class PlayerController {
 
       for (const hit of intersects) {
         if (hit.distance < maxDist) {
+          // Allow climbing walkable stair steps
+          if (hit.object && hit.object.userData && hit.object.userData.isWalkableStep) {
+            continue;
+          }
           // Ignore horizontal floors/ground planes
           if (hit.face && hit.face.normal) {
             if (hit.face.normal.y > 0.6) {

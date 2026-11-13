@@ -211,16 +211,18 @@ export class CullingSystem {
    * @param {Object} context
    * @param {boolean} context.isInsideSector5
    * @param {boolean} [context.isInsideReactor]
+   * @param {boolean} [context.isInsideSector3]
    * @param {THREE.Group} context.mapGroup
    * @param {Sector5Interior} [context.sector5Interior]
    * @param {ReactorInterior} [context.reactorInterior]
+   * @param {TurbineInterior} [context.turbineInterior]
    * @param {THREE.Object3D[]} context.colliders
    */
-  update({ isInsideSector5, isInsideReactor, mapGroup, sector5Interior, reactorInterior, colliders }) {
+  update({ isInsideSector5, isInsideReactor, isInsideSector3, mapGroup, sector5Interior, reactorInterior, turbineInterior, colliders }) {
     this.frameIndex++;
     this.updateFrustum();
 
-    const isInsideAnyInterior = !!(isInsideSector5 || isInsideReactor);
+    const isInsideAnyInterior = !!(isInsideSector5 || isInsideReactor || isInsideSector3);
 
     // 1. PORTAL & SECTOR OCCLUSION CULLING
     // Sector 5 Interior Warehouse visibility
@@ -231,6 +233,11 @@ export class CullingSystem {
     // Sector 02 Reactor Containment Complex visibility
     if (reactorInterior && reactorInterior.group) {
       reactorInterior.group.visible = !!isInsideReactor;
+    }
+
+    // Sector 03 Turbine Generator Hall visibility
+    if (turbineInterior && turbineInterior.group) {
+      turbineInterior.group.visible = !!isInsideSector3;
     }
 
     // Exterior facility map visibility
