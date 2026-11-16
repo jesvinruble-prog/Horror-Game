@@ -42,6 +42,8 @@ class NuclearOpacityGame {
     this.whiteFlashOverlay = document.getElementById('white-flash-overlay');
     this.doorPrompt = document.getElementById('door-prompt');
     this.doorPromptText = document.querySelector('.door-prompt-text');
+    this.ritchieDialogueEl = document.getElementById('ritchie-dialogue');
+    this.ritchieDialogueTextEl = document.getElementById('ritchie-dialogue-text');
 
     this._initThree();
     this._initSystems();
@@ -470,16 +472,27 @@ class NuclearOpacityGame {
     const playerPos = this.playerController.position;
 
     if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3) {
-      // 1. Check Dog Proximity
+      // 1. Check Dog Proximity (Ritchie)
       if (this.dogCompanion) {
         const dogDist = this.dogCompanion.getDistanceTo(playerPos);
         if (dogDist < 2.8) {
           if (this.doorPrompt) {
             this.doorPrompt.classList.remove('hidden');
-            const animName = this.dogCompanion.currentAnimName ? ` [${this.dogCompanion.currentAnimName.toUpperCase()}]` : '';
-            if (this.doorPromptText) this.doorPromptText.textContent = `PET PLAYFUL DOG${animName} [E]`;
+            if (this.doorPromptText) {
+              const dState = this.dogCompanion.dialogue.getState();
+              if (!dState.isOpen) {
+                this.doorPromptText.textContent = 'TALK TO RITCHIE';
+              } else if (dState.lineIndex + 1 >= dState.totalLines) {
+                this.doorPromptText.textContent = 'CLOSE';
+              } else {
+                this.doorPromptText.textContent = `NEXT (${dState.lineIndex + 1}/${dState.totalLines})`;
+              }
+            }
           }
           return;
+        } else if (dogDist >= 5.0 && this.dogCompanion.dialogue.isOpen) {
+          this.dogCompanion.dialogue.close();
+          this._syncRitchieDialogueUI(this.dogCompanion.dialogue.getState());
         }
       }
 
@@ -592,10 +605,21 @@ class NuclearOpacityGame {
       if (this.dogCompanion) {
         const dogDist = this.dogCompanion.getDistanceTo(playerPos);
         if (dogDist < 3.2) {
-          this.dogCompanion.interact();
+          const state = this.dogCompanion.interact();
+          this._syncRitchieDialogueUI(state);
+          if (state.isOpen) {
+            this._startRitchieTypingTimer();
+          } else {
+            this._stopRitchieTypingTimer();
+          }
           if (this.doorPromptText) {
-            const animName = this.dogCompanion.currentAnimName ? ` [${this.dogCompanion.currentAnimName.toUpperCase()}]` : '';
-            this.doorPromptText.textContent = `PET PLAYFUL DOG${animName} [E]`;
+            if (!state.isOpen) {
+              this.doorPromptText.textContent = 'TALK TO RITCHIE';
+            } else if (state.lineIndex + 1 >= state.totalLines) {
+              this.doorPromptText.textContent = 'CLOSE';
+            } else {
+              this.doorPromptText.textContent = `NEXT (${state.lineIndex + 1}/${state.totalLines})`;
+            }
           }
           return;
         }
@@ -639,6 +663,47 @@ class NuclearOpacityGame {
       if (dist < 3.2) {
         this.triggerWhiteScreenTransition('turbine_exterior');
       }
+    }
+  }
+
+  _startRitchieTypingTimer() {
+    this._stopRitchieTypingTimer();
+    let lastMs = performance.now();
+    this._ritchieTypingTimer = window.setInterval(() => {
+      if (!this.dogCompanion || !this.dogCompanion.dialogue.isOpen) {
+        this._stopRitchieTypingTimer();
+        return;
+      }
+      const now = performance.now();
+      const dt = Math.min(Math.max((now - lastMs) / 1000, 0), 0.25);
+      lastMs = now;
+      if (this.dogCompanion.dialogue.update(dt)) {
+        this._syncRitchieDialogueUI(this.dogCompanion.dialogue.getState());
+      }
+      if (this.dogCompanion.dialogue.isLineComplete()) {
+        this._stopRitchieTypingTimer();
+      }
+    }, 26);
+  }
+
+  _stopRitchieTypingTimer() {
+    if (this._ritchieTypingTimer) {
+      window.clearInterval(this._ritchieTypingTimer);
+      this._ritchieTypingTimer = null;
+    }
+  }
+
+  _syncRitchieDialogueUI(state) {
+    if (!this.ritchieDialogueEl || !this.ritchieDialogueTextEl) return;
+    if (!state || !state.isOpen) {
+      this._stopRitchieTypingTimer();
+      this.ritchieDialogueEl.classList.add('hidden');
+      this.ritchieDialogueTextEl.textContent = '';
+      return;
+    }
+    this.ritchieDialogueEl.classList.remove('hidden');
+    if (this.ritchieDialogueTextEl.textContent !== state.displayText) {
+      this.ritchieDialogueTextEl.textContent = state.displayText;
     }
   }
 
@@ -890,9 +955,15 @@ class NuclearOpacityGame {
         this.mapLoader.update(delta, time);
       }
 
-      // 4.5. Update Dog Companion (AnimationMixer & Sector Visibility)
+      // 4.5. Update Dog Companion (AnimationMixer, Nameplate Billboard & Sector Visibility)
       if (this.dogCompanion) {
-        this.dogCompanion.update(delta);
+        this.dogCompanion.update(delta, this.camera, 0);
+        if (this.dogCompanion.dialogue.isOpen) {
+          if (this.isInsideSector5 || this.isInsideReactor || this.isInsideSector3) {
+            this.dogCompanion.dialogue.close();
+            this._syncRitchieDialogueUI(this.dogCompanion.dialogue.getState());
+          }
+        }
         if (this.dogCompanion.group) {
           this.dogCompanion.group.visible = !this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3;
         }

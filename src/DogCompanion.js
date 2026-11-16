@@ -7,6 +7,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { RitchieDialogue } from './RitchieDialogue.js';
 
 export class DogCompanion {
   /**
@@ -18,6 +19,7 @@ export class DogCompanion {
     this.scene = scene;
     this.audioManager = audioManager;
     this.position = customPosition || new THREE.Vector3(-3.1, 6.4, 94.4);
+    this.name = 'Ritchie';
 
     // Root container
     this.group = new THREE.Group();
@@ -35,6 +37,17 @@ export class DogCompanion {
     this.currentAnimIndex = -1;
     this.currentAnimName = '';
     this.isLoaded = false;
+
+    // Ritchie 5-line dialogue state
+    this.dialogue = new RitchieDialogue();
+
+    // Floating 3D extruded "Ritchie #1" nameplate above dog
+    this.nameplateGroup = null;
+    this._nameplateTextures = [];
+    this._nameplateBaseY = 1.48;
+    this._nameplateBobTime = 0;
+    this._camWorldPos = new THREE.Vector3();
+    this._createNameplate();
 
     // Collider for obstacle collision
     this.collider = null;
@@ -55,6 +68,207 @@ export class DogCompanion {
     this.collider.position.set(this.position.x, this.position.y + 0.42, this.position.z);
     this.collider.updateMatrixWorld(true);
     this.scene.add(this.collider);
+  }
+
+  /**
+   * Builds the multi-layer 3D extruded "Ritchie #1" nameplate above the dog:
+   * - Chunky rounded sky-cyan (#1AA7E3 / #0D6F9E) extruded contour backing
+   * - Raised bright white "Ritchie" lettering
+   * - Raised golden-yellow "#1" badge
+   */
+  _createNameplate() {
+    this.nameplateGroup = new THREE.Group();
+    this.nameplateGroup.name = 'RitchieNameplate';
+    this.nameplateGroup.position.set(0, this._nameplateBaseY, 0);
+    this.group.add(this.nameplateGroup);
+
+    if (typeof document === 'undefined') {
+      return;
+    }
+
+    const cw = 1024;
+    const ch = 320;
+    const planeW = 1.62;
+    const planeH = planeW * (ch / cw);
+
+    const backingFrontCanvas = document.createElement('canvas');
+    backingFrontCanvas.width = cw;
+    backingFrontCanvas.height = ch;
+
+    const backingSideCanvas = document.createElement('canvas');
+    backingSideCanvas.width = cw;
+    backingSideCanvas.height = ch;
+
+    const frontFaceCanvas = document.createElement('canvas');
+    frontFaceCanvas.width = cw;
+    frontFaceCanvas.height = ch;
+
+    const frontRimCanvas = document.createElement('canvas');
+    frontRimCanvas.width = cw;
+    frontRimCanvas.height = ch;
+
+    const drawNameplateLayers = () => {
+      const displayFont = '"Lilita One", "Fredoka", "Arial Black", "Impact", sans-serif';
+      const glyphs = [
+        { ch: 'R', size: 194, color: '#ffffff', rim: '#cbd5e1', xOffset: 0 },
+        { ch: 'i', size: 172, color: '#ffffff', rim: '#cbd5e1', xOffset: -1 },
+        { ch: 't', size: 172, color: '#ffffff', rim: '#cbd5e1', xOffset: -2 },
+        { ch: 'c', size: 172, color: '#ffffff', rim: '#cbd5e1', xOffset: -2 },
+        { ch: 'h', size: 172, color: '#ffffff', rim: '#cbd5e1', xOffset: -2 },
+        { ch: 'i', size: 172, color: '#ffffff', rim: '#cbd5e1', xOffset: -1 },
+        { ch: 'e', size: 172, color: '#ffffff', rim: '#cbd5e1', xOffset: -2 },
+        { ch: '#', size: 160, color: '#f5b800', rim: '#9a5b00', xOffset: 10 },
+        { ch: '1', size: 184, color: '#facc15', rim: '#9a5b00', xOffset: -5 }
+      ];
+
+      // Measure total width for horizontal centering
+      const measureCtx = frontFaceCanvas.getContext('2d');
+      measureCtx.textBaseline = 'alphabetic';
+      let totalWidth = 0;
+      const widths = glyphs.map((g, idx) => {
+        measureCtx.font = `900 ${g.size}px ${displayFont}`;
+        const w = measureCtx.measureText(g.ch).width;
+        totalWidth += w + (idx === 0 ? 0 : g.xOffset);
+        return w;
+      });
+
+      const startX = (cw - totalWidth) / 2;
+      const baselineY = 236;
+
+      // Helper to render backing contour (thick rounded stroke + fill)
+      const renderBacking = (canvas, fillColor) => {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.textBaseline = 'alphabetic';
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = fillColor;
+        ctx.fillStyle = fillColor;
+        ctx.lineWidth = 54;
+
+        let cursorX = startX;
+        glyphs.forEach((g, idx) => {
+          if (idx > 0) cursorX += g.xOffset;
+          ctx.font = `900 ${g.size}px ${displayFont}`;
+          ctx.strokeText(g.ch, cursorX, baselineY);
+          ctx.fillText(g.ch, cursorX, baselineY);
+          cursorX += widths[idx];
+        });
+      };
+
+      // Helper to render raised foreground letters (white "Ritchie" + golden "#1")
+      const renderForeground = (canvas, useRim) => {
+        const ctx = canvas.getContext('2d');
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.textBaseline = 'alphabetic';
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+
+        let cursorX = startX;
+        glyphs.forEach((g, idx) => {
+          if (idx > 0) cursorX += g.xOffset;
+          ctx.font = `900 ${g.size}px ${displayFont}`;
+          const col = useRim ? g.rim : g.color;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = useRim ? 7 : 2;
+          ctx.strokeText(g.ch, cursorX, baselineY);
+          ctx.fillStyle = col;
+          ctx.fillText(g.ch, cursorX, baselineY);
+          cursorX += widths[idx];
+        });
+      };
+
+      renderBacking(backingFrontCanvas, '#0e9cd8');
+      renderBacking(backingSideCanvas, '#075985');
+      renderForeground(frontRimCanvas, true);
+      renderForeground(frontFaceCanvas, false);
+    };
+
+    drawNameplateLayers();
+
+    const makeTex = (canvas) => {
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      tex.needsUpdate = true;
+      this._nameplateTextures.push(tex);
+      return tex;
+    };
+
+    const backingFrontTex = makeTex(backingFrontCanvas);
+    const backingSideTex = makeTex(backingSideCanvas);
+    const frontRimTex = makeTex(frontRimCanvas);
+    const frontFaceTex = makeTex(frontFaceCanvas);
+
+    const planeGeo = new THREE.PlaneGeometry(planeW, planeH);
+
+    // 1. Extruded Cyan Contour Slices (Z: -0.044 -> 0.000)
+    const sideMat = new THREE.MeshStandardMaterial({
+      map: backingSideTex,
+      emissiveMap: backingSideTex,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.14,
+      roughness: 0.45,
+      metalness: 0.05,
+      alphaTest: 0.45,
+      side: THREE.DoubleSide
+    });
+
+    for (let i = 0; i < 4; i++) {
+      const slice = new THREE.Mesh(planeGeo, sideMat);
+      slice.position.z = -0.044 + i * 0.011;
+      this.nameplateGroup.add(slice);
+    }
+
+    const backingFrontMat = new THREE.MeshStandardMaterial({
+      map: backingFrontTex,
+      emissiveMap: backingFrontTex,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.22,
+      roughness: 0.35,
+      metalness: 0.05,
+      alphaTest: 0.45
+    });
+    const backingFrontMesh = new THREE.Mesh(planeGeo, backingFrontMat);
+    backingFrontMesh.position.z = 0.001;
+    this.nameplateGroup.add(backingFrontMesh);
+
+    // 2. Raised White & Yellow Lettering Bevel Rim (Z: +0.014) + Front Face (Z: +0.026)
+    const frontRimMat = new THREE.MeshStandardMaterial({
+      map: frontRimTex,
+      emissiveMap: frontRimTex,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.14,
+      roughness: 0.45,
+      metalness: 0.05,
+      alphaTest: 0.45
+    });
+    const frontRimMesh = new THREE.Mesh(planeGeo, frontRimMat);
+    frontRimMesh.position.z = 0.014;
+    this.nameplateGroup.add(frontRimMesh);
+
+    const frontFaceMat = new THREE.MeshStandardMaterial({
+      map: frontFaceTex,
+      emissiveMap: frontFaceTex,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.36,
+      roughness: 0.30,
+      metalness: 0.04,
+      alphaTest: 0.45
+    });
+    const frontFaceMesh = new THREE.Mesh(planeGeo, frontFaceMat);
+    frontFaceMesh.position.z = 0.026;
+    this.nameplateGroup.add(frontFaceMesh);
+
+    // Re-draw once web fonts (Lilita One) finish loading
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(() => {
+        drawNameplateLayers();
+        this._nameplateTextures.forEach((t) => {
+          t.needsUpdate = true;
+        });
+      }).catch(() => {});
+    }
   }
 
   /**
@@ -213,23 +427,19 @@ export class DogCompanion {
   }
 
   /**
-   * Triggers an interactive reaction when the player interacts with the dog.
-   * Plays cheerful bark audio and smoothly cycles to another trick/animation.
+   * Triggers Ritchie's dialogue interaction when the player presses [E] in front of him.
+   * Plays bark audio and advances through Ritchie's 5 dialogue lines with typing animation
+   * (never switches the dog's current animation).
+   * @returns {{ isOpen: boolean, lineIndex: number, totalLines: number, displayText: string, isComplete: boolean }}
    */
   interact() {
-    if (this.audioManager && typeof this.audioManager.playDogBark === 'function') {
+    const state = this.dialogue.advance();
+
+    if (state.isOpen && this.audioManager && typeof this.audioManager.playDogBark === 'function') {
       this.audioManager.playDogBark();
     }
 
-    if (this.actions.length > 1) {
-      const nextIndex = (this.currentAnimIndex + 1) % this.actions.length;
-      this.playAnimationByIndex(nextIndex, 0.5);
-      if (typeof sessionStorage !== 'undefined') {
-        try {
-          sessionStorage.setItem('dog_anim_index', String(nextIndex));
-        } catch {}
-      }
-    }
+    return state;
   }
 
   /**
@@ -309,12 +519,28 @@ export class DogCompanion {
 
   /**
    * Main per-frame update loop.
-   * Advances the animation mixer.
+   * Advances animation mixer, dialogue typing animation, and camera-facing nameplate orientation.
    * @param {number} delta
+   * @param {THREE.Camera} [camera]
    */
-  update(delta) {
+  update(delta, camera = null, rawDelta = null) {
     if (this.mixer) {
       this.mixer.update(delta);
+    }
+
+    this.dialogue.update(rawDelta !== null ? rawDelta : delta);
+
+    if (this.nameplateGroup) {
+      this._nameplateBobTime += delta;
+      this.nameplateGroup.position.y = this._nameplateBaseY + Math.sin(this._nameplateBobTime * 2.2) * 0.035;
+
+      if (camera) {
+        camera.getWorldPosition(this._camWorldPos);
+        const dx = this._camWorldPos.x - this.position.x;
+        const dz = this._camWorldPos.z - this.position.z;
+        const worldYaw = Math.atan2(dx, dz);
+        this.nameplateGroup.rotation.y = worldYaw - this.group.rotation.y;
+      }
     }
   }
 
@@ -325,6 +551,8 @@ export class DogCompanion {
     if (this.mixer) {
       this.mixer.stopAllAction();
     }
+    this._nameplateTextures.forEach((tex) => tex.dispose());
+    this._nameplateTextures = [];
     if (this.collider && this.collider.parent) {
       this.collider.parent.remove(this.collider);
     }

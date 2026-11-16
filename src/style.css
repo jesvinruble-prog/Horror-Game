@@ -1011,3 +1011,46 @@ body.touch-device .geiger-container {
   display: block;
   margin-top: 4px;
 }
+
+/* RITCHIE RETRO PIXEL TERMINAL DIALOGUE */
+.ritchie-dialogue {
+  position: fixed;
+  bottom: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(860px, 88vw);
+  padding: 10px 22px;
+  background: rgba(0, 0, 0, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.85);
+  z-index: 95;
+  pointer-events: none;
+  text-align: left;
+}
+
+.ritchie-dialogue.hidden {
+  display: none !important;
+}
+
+.ritchie-dialogue-text {
+  display: block;
+  font-family: 'Pixelify Sans', 'Courier New', monospace;
+  font-size: clamp(18px, 1.9vw, 24px);
+  font-weight: 500;
+  line-height: 1.4;
+  letter-spacing: 0.03em;
+  color: #f6f7f9;
+  text-shadow: 2px 2px 0 #000000;
+  -webkit-font-smoothing: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 768px) {
+  .ritchie-dialogue {
+    bottom: 138px;
+    max-width: 92vw;
+    padding: 8px 14px;
+  }
+}
+
