@@ -13,6 +13,7 @@ import { Flashlight } from './Flashlight.js';
 import { MobileControls } from './MobileControls.js';
 import { CullingSystem } from './CullingSystem.js';
 import { DogCompanion } from './DogCompanion.js';
+import { computeRoom4RadiationIntensity } from './Room4Interior.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -25,6 +26,7 @@ class NuclearOpacityGame {
     this.isInsideSector5 = false;
     this.isInsideReactor = false;
     this.isInsideSector3 = false;
+    this.isInsideRoom4 = false;
     this.isTransitioning = false;
     this.cullingSystem = null;
     this.dogCompanion = null;
@@ -166,6 +168,9 @@ class NuclearOpacityGame {
         if (this.mapLoader.turbineInterior) {
           this.cullingSystem.enableMeshFrustumCulling(this.mapLoader.turbineInterior.group);
         }
+        if (this.mapLoader.room4Interior) {
+          this.cullingSystem.enableMeshFrustumCulling(this.mapLoader.room4Interior.group);
+        }
       }
     });
 
@@ -228,6 +233,7 @@ class NuclearOpacityGame {
     document.getElementById('btn-freecam')?.addEventListener('click', () => this.toggleFreeCam());
     document.getElementById('btn-spawn')?.addEventListener('click', () => this.cycleSpawnPoint());
     document.getElementById('btn-goto-turbine')?.addEventListener('click', () => this.warpToTurbine());
+    document.getElementById('btn-goto-reactor4')?.addEventListener('click', () => this.warpToRoom4());
     document.getElementById('btn-goto-reactor')?.addEventListener('click', () => this.warpToReactor());
     document.getElementById('btn-goto-sector5')?.addEventListener('click', () => this.warpToSector5());
     document.getElementById('btn-goto-dog')?.addEventListener('click', () => this.warpToDog());
@@ -254,6 +260,9 @@ class NuclearOpacityGame {
           break;
         case 'Digit3':
           this.warpToTurbine();
+          break;
+        case 'Digit4':
+          this.warpToRoom4();
           break;
         case 'Digit2':
           this.warpToReactor();
@@ -291,9 +300,11 @@ class NuclearOpacityGame {
     this.isInsideSector5 = false;
     this.isInsideReactor = false;
     this.isInsideSector3 = false;
+    this.isInsideRoom4 = false;
     this.playerController.isInsideSector5 = false;
     this.playerController.isInsideReactor = false;
     this.playerController.isInsideSector3 = false;
+    this.playerController.isInsideRoom4 = false;
     this.audioManager?.setTurbineAmbience(false);
     const spawnName = this.playerController.cycleSpawnPoint();
     console.log(`Spawn point set to: ${spawnName}`);
@@ -312,9 +323,11 @@ class NuclearOpacityGame {
     this.isInsideSector5 = false;
     this.isInsideReactor = false;
     this.isInsideSector3 = false;
+    this.isInsideRoom4 = false;
     this.playerController.isInsideSector5 = false;
     this.playerController.isInsideReactor = false;
     this.playerController.isInsideSector3 = false;
+    this.playerController.isInsideRoom4 = false;
     this.audioManager?.setTurbineAmbience(false);
     if (this.dogCompanion && this.dogCompanion.group) {
       this.dogCompanion.group.visible = true;
@@ -338,9 +351,11 @@ class NuclearOpacityGame {
     this.isInsideSector5 = true;
     this.isInsideReactor = false;
     this.isInsideSector3 = false;
+    this.isInsideRoom4 = false;
     this.playerController.isInsideSector5 = true;
     this.playerController.isInsideReactor = false;
     this.playerController.isInsideSector3 = false;
+    this.playerController.isInsideRoom4 = false;
     this.audioManager?.setTurbineAmbience(false);
     if (this.dogCompanion?.group) {
       this.dogCompanion.group.visible = false;
@@ -354,6 +369,9 @@ class NuclearOpacityGame {
     if (this.mapLoader?.turbineInterior?.group) {
       this.mapLoader.turbineInterior.group.visible = false;
     }
+    if (this.mapLoader?.room4Interior?.group) {
+      this.mapLoader.room4Interior.group.visible = false;
+    }
     const pos = targetPos || new THREE.Vector3(400.0, 30.1, 397.0);
     this.playerController.teleport(pos, yaw, pitch);
     const badge = document.querySelector('.sector-name');
@@ -365,9 +383,11 @@ class NuclearOpacityGame {
     this.isInsideSector5 = false;
     this.isInsideReactor = true;
     this.isInsideSector3 = false;
+    this.isInsideRoom4 = false;
     this.playerController.isInsideSector5 = false;
     this.playerController.isInsideReactor = true;
     this.playerController.isInsideSector3 = false;
+    this.playerController.isInsideRoom4 = false;
     if (this.dogCompanion?.group) {
       this.dogCompanion.group.visible = false;
     }
@@ -379,6 +399,9 @@ class NuclearOpacityGame {
     }
     if (this.mapLoader?.turbineInterior?.group) {
       this.mapLoader.turbineInterior.group.visible = false;
+    }
+    if (this.mapLoader?.room4Interior?.group) {
+      this.mapLoader.room4Interior.group.visible = false;
     }
     const pos = targetPos || (this.mapLoader?.reactorInterior?.interiorSpawn || new THREE.Vector3(550.0 - 8.2, 30.1, 400.0 + 16.92));
     this.playerController.teleport(pos, yaw, pitch);
@@ -392,9 +415,11 @@ class NuclearOpacityGame {
     this.isInsideSector5 = false;
     this.isInsideReactor = false;
     this.isInsideSector3 = true;
+    this.isInsideRoom4 = false;
     this.playerController.isInsideSector5 = false;
     this.playerController.isInsideReactor = false;
     this.playerController.isInsideSector3 = true;
+    this.playerController.isInsideRoom4 = false;
     if (this.dogCompanion?.group) {
       this.dogCompanion.group.visible = false;
     }
@@ -410,11 +435,55 @@ class NuclearOpacityGame {
     if (this.mapLoader?.turbineInterior?.group) {
       this.mapLoader.turbineInterior.group.visible = true;
     }
+    if (this.mapLoader?.room4Interior?.group) {
+      this.mapLoader.room4Interior.group.visible = false;
+    }
     const pos = targetPos || (this.mapLoader?.turbineInterior?.interiorSpawn || new THREE.Vector3(700.0, 30.1, 400.0 - 19.5));
     this.playerController.teleport(pos, yaw, pitch);
     const badge = document.querySelector('.sector-name');
     if (badge) badge.textContent = 'SECTOR 03 // TURBINE GENERATOR COMPLEX';
     this.audioManager.setTurbineAmbience(true);
+    if (this.flashlight && this.flashlight.battery < 50) {
+      this.flashlight.battery = 100;
+      this.flashlight.isOn = true;
+    }
+  }
+
+  warpToRoom4(targetPos = null, yaw = null, pitch = 0) {
+    if (!this.playerController) return;
+    this.isInsideSector5 = false;
+    this.isInsideReactor = false;
+    this.isInsideSector3 = false;
+    this.isInsideRoom4 = true;
+    this.playerController.isInsideSector5 = false;
+    this.playerController.isInsideReactor = false;
+    this.playerController.isInsideSector3 = false;
+    this.playerController.isInsideRoom4 = true;
+    if (this.dogCompanion?.group) {
+      this.dogCompanion.group.visible = false;
+    }
+    if (this.mapLoader?.mapGroup) {
+      this.mapLoader.mapGroup.visible = false;
+    }
+    if (this.mapLoader?.sector5Interior?.group) {
+      this.mapLoader.sector5Interior.group.visible = false;
+    }
+    if (this.mapLoader?.reactorInterior?.group) {
+      this.mapLoader.reactorInterior.group.visible = false;
+    }
+    if (this.mapLoader?.turbineInterior?.group) {
+      this.mapLoader.turbineInterior.group.visible = false;
+    }
+    if (this.mapLoader?.room4Interior?.group) {
+      this.mapLoader.room4Interior.group.visible = true;
+    }
+    const r4 = this.mapLoader?.room4Interior;
+    const pos = targetPos || (r4?.interiorSpawn || new THREE.Vector3(840.175, 30.1, 393.05));
+    const spawnYaw = yaw !== null ? yaw : (r4?.interiorSpawnYaw ?? -2.22);
+    this.playerController.teleport(pos, spawnYaw, pitch);
+    const badge = document.querySelector('.sector-name');
+    if (badge) badge.textContent = 'SECTOR 04 // REACTOR BUILDING';
+    this.audioManager.setTurbineAmbience(false);
     if (this.flashlight && this.flashlight.battery < 50) {
       this.flashlight.battery = 100;
       this.flashlight.isOn = true;
@@ -471,7 +540,7 @@ class NuclearOpacityGame {
 
     const playerPos = this.playerController.position;
 
-    if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3) {
+    if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4) {
       // 1. Check Dog Proximity (Ritchie)
       if (this.dogCompanion) {
         const dogDist = this.dogCompanion.getDistanceTo(playerPos);
@@ -508,6 +577,10 @@ class NuclearOpacityGame {
       const turbineDoorPos = this.mapLoader.turbineInterior?.exteriorDoorPos || new THREE.Vector3(-15.9, 6.4, -14.8);
       const distTurbine = Math.hypot(playerPos.x - turbineDoorPos.x, playerPos.z - turbineDoorPos.z);
 
+      // 5. Exterior Oversized Door at Sector 04 Reactor Building (X: 0.8, Y: 6.7, Z: 2.9)
+      const room4DoorPos = this.mapLoader.room4Interior?.exteriorDoorPos || new THREE.Vector3(0.8, 6.7, 2.9);
+      const distRoom4 = Math.hypot(playerPos.x - room4DoorPos.x, playerPos.z - room4DoorPos.z);
+
       if (distSector5 < 2.8) {
         if (this.doorPrompt) {
           this.doorPrompt.classList.remove('hidden');
@@ -531,6 +604,14 @@ class NuclearOpacityGame {
         }
         if (distTurbine < 1.35) {
           this.triggerWhiteScreenTransition('turbine_interior');
+        }
+      } else if (distRoom4 < 3.4) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) this.doorPromptText.textContent = 'ENTER REACTOR BUILDING [E]';
+        }
+        if (distRoom4 < 1.55) {
+          this.triggerWhiteScreenTransition('room4_interior');
         }
       } else {
         if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
@@ -591,6 +672,23 @@ class NuclearOpacityGame {
           this.doorPrompt.classList.add('hidden');
         }
       }
+    } else if (this.isInsideRoom4) {
+      const intDoorPos = this.mapLoader.room4Interior?.interiorDoorPos || new THREE.Vector3(840.175, 31.5, 388.35);
+      const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
+
+      if (dist < 3.4) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO FACILITY GROUNDS [E]';
+        }
+        if (dist < 1.55) {
+          this.triggerWhiteScreenTransition('room4_exterior');
+        }
+      } else {
+        if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
+          this.doorPrompt.classList.add('hidden');
+        }
+      }
     }
   }
 
@@ -601,7 +699,7 @@ class NuclearOpacityGame {
     if (this.isTransitioning || !this.playerController) return;
     const playerPos = this.playerController.position;
 
-    if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3) {
+    if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4) {
       if (this.dogCompanion) {
         const dogDist = this.dogCompanion.getDistanceTo(playerPos);
         if (dogDist < 3.2) {
@@ -645,6 +743,13 @@ class NuclearOpacityGame {
         this.triggerWhiteScreenTransition('turbine_interior');
         return;
       }
+
+      const room4DoorPos = this.mapLoader.room4Interior?.exteriorDoorPos || new THREE.Vector3(0.8, 6.7, 2.9);
+      const distRoom4 = Math.hypot(playerPos.x - room4DoorPos.x, playerPos.z - room4DoorPos.z);
+      if (distRoom4 < 3.4) {
+        this.triggerWhiteScreenTransition('room4_interior');
+        return;
+      }
     } else if (this.isInsideSector5) {
       const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
@@ -662,6 +767,12 @@ class NuclearOpacityGame {
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
       if (dist < 3.2) {
         this.triggerWhiteScreenTransition('turbine_exterior');
+      }
+    } else if (this.isInsideRoom4) {
+      const intDoorPos = this.mapLoader.room4Interior?.interiorDoorPos || new THREE.Vector3(840.175, 31.5, 388.35);
+      const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
+      if (dist < 3.4) {
+        this.triggerWhiteScreenTransition('room4_exterior');
       }
     }
   }
@@ -735,9 +846,11 @@ class NuclearOpacityGame {
         this.isInsideSector5 = true;
         this.isInsideReactor = false;
         this.isInsideSector3 = false;
+        this.isInsideRoom4 = false;
         this.playerController.isInsideSector5 = true;
         this.playerController.isInsideReactor = false;
         this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = false;
         const targetPos = this.mapLoader.sector5Interior?.interiorSpawn || new THREE.Vector3(400.0, 30.1, 409.5);
         this.playerController.teleport(targetPos, 0.0);
         if (badge) badge.textContent = 'SECTOR 05 - LOGISTICS DEPOT';
@@ -747,9 +860,11 @@ class NuclearOpacityGame {
         this.isInsideSector5 = false;
         this.isInsideReactor = true;
         this.isInsideSector3 = false;
+        this.isInsideRoom4 = false;
         this.playerController.isInsideSector5 = false;
         this.playerController.isInsideReactor = true;
         this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = false;
         const targetPos = this.mapLoader.reactorInterior?.interiorSpawn || new THREE.Vector3(550.0 - 8.2, 30.1, 400.0 + 16.92);
         this.playerController.teleport(targetPos, -Math.PI / 2);
         if (badge) badge.textContent = 'SECTOR 02 // REACTOR CONTAINMENT COMPLEX';
@@ -759,13 +874,16 @@ class NuclearOpacityGame {
         this.isInsideSector5 = false;
         this.isInsideReactor = false;
         this.isInsideSector3 = true;
+        this.isInsideRoom4 = false;
         this.playerController.isInsideSector5 = false;
         this.playerController.isInsideReactor = false;
         this.playerController.isInsideSector3 = true;
+        this.playerController.isInsideRoom4 = false;
         if (this.mapLoader?.mapGroup) this.mapLoader.mapGroup.visible = false;
         if (this.mapLoader?.sector5Interior?.group) this.mapLoader.sector5Interior.group.visible = false;
         if (this.mapLoader?.reactorInterior?.group) this.mapLoader.reactorInterior.group.visible = false;
         if (this.mapLoader?.turbineInterior?.group) this.mapLoader.turbineInterior.group.visible = true;
+        if (this.mapLoader?.room4Interior?.group) this.mapLoader.room4Interior.group.visible = false;
         const targetPos = this.mapLoader.turbineInterior?.interiorSpawn || new THREE.Vector3(700.0, 30.1, 400.0 - 19.5);
         this.playerController.teleport(targetPos, Math.PI);
         if (badge) badge.textContent = 'SECTOR 03 // TURBINE GENERATOR COMPLEX';
@@ -775,13 +893,53 @@ class NuclearOpacityGame {
           this.flashlight.isOn = true;
         }
         console.log('Entered Sector 03 Turbine Hall at (700.0, 30.1, 380.5) facing North');
+      } else if (targetDest === 'room4_interior') {
+        this.isInsideSector5 = false;
+        this.isInsideReactor = false;
+        this.isInsideSector3 = false;
+        this.isInsideRoom4 = true;
+        this.playerController.isInsideSector5 = false;
+        this.playerController.isInsideReactor = false;
+        this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = true;
+        if (this.mapLoader?.mapGroup) this.mapLoader.mapGroup.visible = false;
+        if (this.mapLoader?.sector5Interior?.group) this.mapLoader.sector5Interior.group.visible = false;
+        if (this.mapLoader?.reactorInterior?.group) this.mapLoader.reactorInterior.group.visible = false;
+        if (this.mapLoader?.turbineInterior?.group) this.mapLoader.turbineInterior.group.visible = false;
+        if (this.mapLoader?.room4Interior?.group) this.mapLoader.room4Interior.group.visible = true;
+        const r4 = this.mapLoader.room4Interior;
+        const targetPos = r4?.interiorSpawn || new THREE.Vector3(840.175, 30.1, 393.05);
+        this.playerController.teleport(targetPos, r4?.interiorSpawnYaw ?? -2.22);
+        if (badge) badge.textContent = 'SECTOR 04 // REACTOR BUILDING';
+        this.audioManager.setTurbineAmbience(false);
+        if (this.flashlight && this.flashlight.battery < 50) {
+          this.flashlight.battery = 100;
+          this.flashlight.isOn = true;
+        }
+        console.log('Entered Sector 04 Reactor Building at (840.18, 30.1, 393.05)');
+      } else if (targetDest === 'room4_exterior') {
+        this.isInsideSector5 = false;
+        this.isInsideReactor = false;
+        this.isInsideSector3 = false;
+        this.isInsideRoom4 = false;
+        this.playerController.isInsideSector5 = false;
+        this.playerController.isInsideReactor = false;
+        this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = false;
+        const returnPos = this.mapLoader.room4Interior?.exteriorReturnPos || new THREE.Vector3(0.8, 6.495, 0.2);
+        this.playerController.teleport(returnPos, this.mapLoader.room4Interior?.exteriorReturnYaw ?? 0.0);
+        if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
+        this.audioManager.setTurbineAmbience(false);
+        console.log('Exited Sector 04 Reactor Building to Grounds at (0.8, 6.50, 0.2)');
       } else if (targetDest === 'reactor_exterior') {
         this.isInsideSector5 = false;
         this.isInsideReactor = false;
         this.isInsideSector3 = false;
+        this.isInsideRoom4 = false;
         this.playerController.isInsideSector5 = false;
         this.playerController.isInsideReactor = false;
         this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = false;
         const returnPos = this.mapLoader.reactorInterior?.exteriorReturnPos || new THREE.Vector3(43.5, 6.46, 8.11);
         this.playerController.teleport(returnPos, -Math.PI / 2);
         if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
@@ -791,9 +949,11 @@ class NuclearOpacityGame {
         this.isInsideSector5 = false;
         this.isInsideReactor = false;
         this.isInsideSector3 = false;
+        this.isInsideRoom4 = false;
         this.playerController.isInsideSector5 = false;
         this.playerController.isInsideReactor = false;
         this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = false;
         const returnPos = this.mapLoader.turbineInterior?.exteriorReturnPos || new THREE.Vector3(-14.2, 6.46, -14.8);
         this.playerController.teleport(returnPos, Math.PI / 2);
         if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
@@ -803,9 +963,11 @@ class NuclearOpacityGame {
         this.isInsideSector5 = false;
         this.isInsideReactor = false;
         this.isInsideSector3 = false;
+        this.isInsideRoom4 = false;
         this.playerController.isInsideSector5 = false;
         this.playerController.isInsideReactor = false;
         this.playerController.isInsideSector3 = false;
+        this.playerController.isInsideRoom4 = false;
         const returnPos = this.mapLoader.sector5Interior?.exteriorReturnPos || new THREE.Vector3(40.38, 6.46, 31.2);
         this.playerController.teleport(returnPos, Math.PI);
         if (badge) badge.textContent = 'SECTOR 09 - CRITICAL';
@@ -819,10 +981,12 @@ class NuclearOpacityGame {
           isInsideSector5: this.isInsideSector5,
           isInsideReactor: this.isInsideReactor,
           isInsideSector3: this.isInsideSector3,
+          isInsideRoom4: this.isInsideRoom4,
           mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
           sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
           reactorInterior: this.mapLoader ? this.mapLoader.reactorInterior : null,
           turbineInterior: this.mapLoader ? this.mapLoader.turbineInterior : null,
+          room4Interior: this.mapLoader ? this.mapLoader.room4Interior : null,
           colliders: this.mapLoader ? this.mapLoader.colliders : []
         });
       }
@@ -902,6 +1066,14 @@ class NuclearOpacityGame {
         cpm = 16 + Math.floor(Math.random() * 5);
         barPct = 4;
         isHighRad = false;
+      } else if (this.isInsideRoom4) {
+        const { distance: craterDist, intensity } = computeRoom4RadiationIntensity(this.playerController.position);
+        cpm = 90 + Math.floor(intensity * 780 + Math.random() * 32);
+        barPct = Math.min(100, Math.round(22 + intensity * 76));
+        isHighRad = cpm > 120;
+        if (intensity > 0.15 && Math.random() < 0.12 + intensity * 0.50) {
+          this.audioManager.playGeigerClick(craterDist);
+        }
       }
 
       this.cpmText.textContent = `${cpm.toLocaleString()} CPM`;
@@ -959,13 +1131,13 @@ class NuclearOpacityGame {
       if (this.dogCompanion) {
         this.dogCompanion.update(delta, this.camera, 0);
         if (this.dogCompanion.dialogue.isOpen) {
-          if (this.isInsideSector5 || this.isInsideReactor || this.isInsideSector3) {
+          if (this.isInsideSector5 || this.isInsideReactor || this.isInsideSector3 || this.isInsideRoom4) {
             this.dogCompanion.dialogue.close();
             this._syncRitchieDialogueUI(this.dogCompanion.dialogue.getState());
           }
         }
         if (this.dogCompanion.group) {
-          this.dogCompanion.group.visible = !this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3;
+          this.dogCompanion.group.visible = !this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4;
         }
       }
 
@@ -976,10 +1148,12 @@ class NuclearOpacityGame {
           isInsideSector5: this.isInsideSector5,
           isInsideReactor: this.isInsideReactor,
           isInsideSector3: this.isInsideSector3,
+          isInsideRoom4: this.isInsideRoom4,
           mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
           sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
           reactorInterior: this.mapLoader ? this.mapLoader.reactorInterior : null,
           turbineInterior: this.mapLoader ? this.mapLoader.turbineInterior : null,
+          room4Interior: this.mapLoader ? this.mapLoader.room4Interior : null,
           colliders: this.mapLoader ? this.mapLoader.colliders : []
         });
       }

@@ -5,6 +5,7 @@
  */
 
 import * as THREE from 'three';
+import { ROOM4_CONFIG, isPointInRoom4Crater } from './Room4Interior.js';
 
 export class PlayerController {
   constructor(camera, domElement, mapLoader, audioManager) {
@@ -58,6 +59,7 @@ export class PlayerController {
     this.isInsideSector5 = false;
     this.isInsideReactor = false;
     this.isInsideSector3 = false;
+    this.isInsideRoom4 = false;
     this.onInteractPressed = null;
 
     // Footstep distance tracker
@@ -356,6 +358,18 @@ export class PlayerController {
         // Sector 03 Turbine Generator Hall envelope clamp (Origin: 700, 30, 400; 28m x 48m + south vestibule)
         this.position.x = Math.max(686.9, Math.min(713.1, this.position.x));
         this.position.z = Math.max(372.5, Math.min(423.1, this.position.z));
+      } else if (this.isInsideRoom4) {
+        // Sector 04 Reactor Building envelope clamp (Origin: 850, 30, 400; 34.8m x 18.1m + north exit vestibule)
+        const ox = ROOM4_CONFIG.origin.x;
+        const oz = ROOM4_CONFIG.origin.z;
+        const doorWorldX = ox + ROOM4_CONFIG.doorLocalX;
+        if (this.position.z < oz - 8.65) {
+          this.position.x = Math.max(doorWorldX - 1.65, Math.min(doorWorldX + 1.65, this.position.x));
+          this.position.z = Math.max(oz - 11.75, this.position.z);
+        } else {
+          this.position.x = Math.max(ox - 16.75, Math.min(ox + 16.75, this.position.x));
+          this.position.z = Math.min(oz + 8.55, this.position.z);
+        }
       } else {
         // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
         const minX = this.mapLoader?.usingFallback ? -122 : -76.6;
@@ -384,8 +398,8 @@ export class PlayerController {
         // Flat reinforced concrete floor at Y = 30.1
         // Rigid floor lock: player stays cleanly grounded with zero jitter
         this.position.y = 30.1;
-      } else if (this.isInsideSector3) {
-        // Multi-level Turbine Hall (Ground floor 30.1, Elevated Pedestal 31.9, Stairs, Catwalks)
+      } else if (this.isInsideSector3 || this.isInsideRoom4) {
+        // Multi-level Interior (Ground floor 30.0, Raised platform + stairs)
         this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
         this.floorRaycaster.ray.origin.copy(this._groundProbePos);
 
@@ -395,13 +409,17 @@ export class PlayerController {
           this.lastGroundMesh = hit.object;
           const targetGroundY = hit.point.y;
           if (targetGroundY - this.position.y <= 0.55) {
-            this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 18, delta);
+            if (Math.abs(targetGroundY - this.position.y) < 0.001) {
+              this.position.y = targetGroundY;
+            } else {
+              this.position.y = THREE.MathUtils.damp(this.position.y, targetGroundY, 18, delta);
+            }
           }
         } else {
-          this.position.y = THREE.MathUtils.damp(this.position.y, 30.1, 12, delta);
+          this.position.y = THREE.MathUtils.damp(this.position.y, 30.0, 12, delta);
         }
-        if (this.position.y < 30.0) {
-          this.position.y = 30.1;
+        if (this.position.y < 29.85) {
+          this.position.y = 30.0;
         }
       } else {
         this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
@@ -515,6 +533,13 @@ export class PlayerController {
         if (dzPool > 0.65) {
           return true; // Curb / pool barrier collision
         }
+      }
+    }
+
+    // 3. Sector 04 Reactor Building (Room 4) crater rim & exit wall check
+    if (this.isInsideRoom4) {
+      if (isPointInRoom4Crater(targetX, targetZ)) {
+        return true;
       }
     }
 
