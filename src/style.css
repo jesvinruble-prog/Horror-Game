@@ -579,8 +579,8 @@ body.touch-device #mobile-controls {
   position: absolute;
   left: max(22px, env(safe-area-inset-left));
   bottom: max(22px, env(safe-area-inset-bottom));
-  width: 150px;
-  height: 150px;
+  width: 180px;
+  height: 180px;
   pointer-events: auto;
   touch-action: none;
   display: flex;
@@ -591,8 +591,8 @@ body.touch-device #mobile-controls {
 
 .joystick-base {
   position: relative;
-  width: 130px;
-  height: 130px;
+  width: 156px;
+  height: 156px;
   border-radius: 50%;
   background: radial-gradient(circle at center, rgba(16, 23, 33, 0.88) 0%, rgba(9, 13, 18, 0.96) 72%, rgba(25, 34, 48, 0.98) 100%);
   border: 2px solid rgba(57, 255, 20, 0.45);
@@ -633,8 +633,8 @@ body.touch-device #mobile-controls {
 /* Hairline reticle crosshairs & range ring */
 .reticle-ring {
   position: absolute;
-  width: 76px;
-  height: 76px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
   border: 1px dashed rgba(255, 176, 0, 0.35);
   pointer-events: none;
@@ -658,8 +658,8 @@ body.touch-device #mobile-controls {
 
 .inner-radiation-core {
   position: absolute;
-  width: 22px;
-  height: 22px;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
   background: radial-gradient(circle, rgba(255, 176, 0, 0.25) 0%, transparent 80%);
   pointer-events: none;
@@ -668,8 +668,8 @@ body.touch-device #mobile-controls {
 /* Tactical Thumb Knob (Heavy Alloy Dial) */
 .joystick-thumb {
   position: absolute;
-  width: 54px;
-  height: 54px;
+  width: 64px;
+  height: 64px;
   border-radius: 50%;
   background: 
     radial-gradient(circle at 35% 35%, #2a3545 0%, #171d26 65%, #0d1117 100%);
@@ -688,8 +688,8 @@ body.touch-device #mobile-controls {
 
 .thumb-knurl {
   position: absolute;
-  width: 38px;
-  height: 38px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   border: 1px dashed rgba(255, 176, 0, 0.4);
   background: repeating-radial-gradient(

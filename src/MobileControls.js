@@ -19,7 +19,7 @@ export class MobileControls {
     this.joystickTouchId = null;
     this.joystickBasePos = { x: 0, y: 0 };
     this.joystickVector = { x: 0, y: 0 };
-    this.maxRadius = 52; // Max thumb offset in px
+    this.maxRadius = 66; // Max thumb offset in px (enlarged)
     this.deadzone = 0.08;
 
     // Look swipe state
@@ -37,6 +37,7 @@ export class MobileControls {
     this.sprintBtn = null;
     this.crouchBtn = null;
     this.flashlightBtn = null;
+    this.interactBtn = null;
 
     if (this.isTouch || this.forceEnabled) {
       this.init();
@@ -82,10 +83,10 @@ export class MobileControls {
       grid.innerHTML = `
         <div class="ctrl-item"><span class="key-tag">LEFT STICK</span> Move & Strafe</div>
         <div class="ctrl-item"><span class="key-tag">RIGHT SWIPE</span> Look & Aim</div>
+        <div class="ctrl-item"><span class="key-tag">INTERACT BTN</span> Press E (Doors/Dog)</div>
         <div class="ctrl-item"><span class="key-tag">RUN BTN</span> Toggle Sprint</div>
         <div class="ctrl-item"><span class="key-tag">CROUCH BTN</span> Stealth / Crouch</div>
         <div class="ctrl-item"><span class="key-tag">LAMP BTN</span> Flashlight</div>
-        <div class="ctrl-item"><span class="key-tag">SPAWN BTN</span> Cycle Outpost</div>
       `;
     }
   }
@@ -127,6 +128,14 @@ export class MobileControls {
 
       <!-- TACTICAL MOBILE ACTION BUTTONS (LOWER RIGHT / SIDE) -->
       <div id="mobile-action-bar" class="mobile-action-bar">
+        <!-- Interact E Button -->
+        <button id="btn-touch-interact" class="touch-btn touch-btn-interact" aria-label="Interact E">
+          <div class="touch-btn-inner">
+            <div class="touch-btn-icon">🔘</div>
+            <div class="touch-btn-title">[ E ]</div>
+          </div>
+        </button>
+
         <!-- Flashlight Button -->
         <button id="btn-touch-lamp" class="touch-btn touch-btn-lamp" aria-label="Toggle Flashlight">
           <div class="touch-btn-inner">
@@ -171,6 +180,7 @@ export class MobileControls {
     this.joystickBase = document.getElementById('joystick-base');
     this.joystickThumb = document.getElementById('joystick-thumb');
     this.lookZone = document.getElementById('touch-look-zone');
+    this.interactBtn = document.getElementById('btn-touch-interact');
     this.lampBtn = document.getElementById('btn-touch-lamp');
     this.sprintBtn = document.getElementById('btn-touch-sprint');
     this.crouchBtn = document.getElementById('btn-touch-crouch');
@@ -191,6 +201,16 @@ export class MobileControls {
     this.lookZone.addEventListener('touchcancel', (e) => this._onLookTouchEnd(e), { passive: false });
 
     // 3. Tactical Action Button Handlers
+    if (this.interactBtn) {
+      this.interactBtn.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.game && typeof this.game._handleInteraction === 'function') {
+          this.game._handleInteraction();
+        }
+      }, { passive: false });
+    }
+
     if (this.lampBtn) {
       this.lampBtn.addEventListener('touchstart', (e) => {
         e.preventDefault();

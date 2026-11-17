@@ -245,6 +245,14 @@ class NuclearOpacityGame {
     document.getElementById('btn-goto-dog')?.addEventListener('click', () => this.warpToDog());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.restartGame());
     document.getElementById('btn-mobile-touch')?.addEventListener('click', () => this.toggleMobileControls());
+    document.getElementById('btn-fullscreen')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
 
     // Global Key Shortcuts
     window.addEventListener('keydown', (e) => {
