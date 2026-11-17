@@ -28,6 +28,12 @@ export class AudioManager {
     this.turbineNoiseSrc = null;
     this.turbineGain = null;
     this.isTurbineAudioActive = false;
+
+    // Room 02 Dark Auxiliary Pump House Procedural Ambience
+    this.pumpHouseOsc1 = null;
+    this.pumpHouseNoiseSrc = null;
+    this.pumpHouseGain = null;
+    this.isPumpHouseAudioActive = false;
   }
 
   /**
@@ -208,6 +214,81 @@ export class AudioManager {
         nSrc.start(now);
         nSrc.stop(now + 0.04);
       }
+    }
+  }
+
+  /**
+   * 2b. Shallow water splash footstep synthesis for flooded Room 2 puddles & drainage trench.
+   * Produces a wet impact thump, filtered spray burst, and staggered droplet pips.
+   * @param {boolean} isSprinting
+   * @param {boolean} isCrouched
+   */
+  playWaterSplash(isSprinting = false, isCrouched = false) {
+    if (!this.ctx || !this.isUnlocked) return;
+
+    const now = this.ctx.currentTime;
+    const vol = isSprinting ? 1.35 : isCrouched ? 0.45 : 0.90;
+    const sprayDur = isSprinting ? 0.34 : isCrouched ? 0.14 : 0.24;
+
+    // 1. Wet boot-in-water hollow thump
+    const thump = this.ctx.createOscillator();
+    thump.type = 'sine';
+    thump.frequency.setValueAtTime(isSprinting ? 135 : 108, now);
+    thump.frequency.exponentialRampToValueAtTime(38, now + 0.12);
+
+    const thumpGain = this.ctx.createGain();
+    thumpGain.gain.setValueAtTime(0.32 * vol, now);
+    thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+
+    thump.connect(thumpGain);
+    thumpGain.connect(this.masterGain);
+    thump.start(now);
+    thump.stop(now + 0.14);
+
+    // 2. Bandpass-swept white noise water spray
+    const noiseBuf = this._createWhiteNoiseBuffer(sprayDur);
+    if (noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = noiseBuf;
+
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(950 + Math.random() * 250, now);
+      filter.frequency.exponentialRampToValueAtTime(2400, now + sprayDur * 0.4);
+      filter.frequency.exponentialRampToValueAtTime(680, now + sprayDur);
+      filter.Q.setValueAtTime(1.4, now);
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.01, now);
+      nGain.gain.linearRampToValueAtTime(0.36 * vol, now + 0.02);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + sprayDur);
+
+      src.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + sprayDur + 0.01);
+    }
+
+    // 3. Staggered secondary water droplet pips
+    const dropCount = isCrouched ? 1 : isSprinting ? 3 : 2;
+    for (let i = 0; i < dropCount; i++) {
+      const startAt = now + 0.045 + i * 0.048 + Math.random() * 0.02;
+      const pip = this.ctx.createOscillator();
+      pip.type = 'sine';
+      const baseFreq = 820 + Math.random() * 680;
+      pip.frequency.setValueAtTime(baseFreq, startAt);
+      pip.frequency.exponentialRampToValueAtTime(baseFreq * 1.65, startAt + 0.045);
+
+      const pGain = this.ctx.createGain();
+      pGain.gain.setValueAtTime(0.001, startAt);
+      pGain.gain.linearRampToValueAtTime(0.11 * vol, startAt + 0.01);
+      pGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.055);
+
+      pip.connect(pGain);
+      pGain.connect(this.masterGain);
+      pip.start(startAt);
+      pip.stop(startAt + 0.06);
     }
   }
 
@@ -549,6 +630,137 @@ export class AudioManager {
           this.turbineHumOsc2 = null;
           this.turbineNoiseSrc = null;
           this.turbineGain = null;
+        }, 450);
+      }
+    }
+  }
+
+  /**
+   * Heavy industrial wall breaker lever clunk + relay drop sound.
+   */
+  playBreakerPull() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    // 1. Heavy metallic mechanical latch thud
+    const thudOsc = this.ctx.createOscillator();
+    thudOsc.type = 'triangle';
+    thudOsc.frequency.setValueAtTime(145, now);
+    thudOsc.frequency.exponentialRampToValueAtTime(38, now + 0.22);
+
+    const thudGain = this.ctx.createGain();
+    thudGain.gain.setValueAtTime(0.55, now);
+    thudGain.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+
+    thudOsc.connect(thudGain);
+    thudGain.connect(this.masterGain);
+    thudOsc.start(now);
+    thudOsc.stop(now + 0.25);
+
+    // 2. Crisp steel snap / electrical arc click
+    const noiseBuf = this._createWhiteNoiseBuffer(0.08);
+    if (noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = noiseBuf;
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1600, now);
+      bp.Q.setValueAtTime(2.5, now);
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.32, now);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + 0.085);
+    }
+
+    // 3. Secondary relay confirmation chime
+    const chime = this.ctx.createOscillator();
+    chime.type = 'sine';
+    chime.frequency.setValueAtTime(520, now + 0.08);
+    chime.frequency.exponentialRampToValueAtTime(360, now + 0.34);
+
+    const cGain = this.ctx.createGain();
+    cGain.gain.setValueAtTime(0.001, now);
+    cGain.gain.setValueAtTime(0.16, now + 0.08);
+    cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.36);
+
+    chime.connect(cGain);
+    cGain.connect(this.masterGain);
+    chime.start(now + 0.08);
+    chime.stop(now + 0.37);
+  }
+
+  /**
+   * Room 02 Auxiliary Pump House - Damp subterranean sump hum & stagnant trickle hiss.
+   * @param {boolean} active
+   */
+  setPumpHouseAmbience(active) {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    if (active) {
+      if (this.isPumpHouseAudioActive) return;
+      this.isPumpHouseAudioActive = true;
+
+      this.pumpHouseGain = this.ctx.createGain();
+      this.pumpHouseGain.gain.setValueAtTime(0.001, now);
+      this.pumpHouseGain.gain.exponentialRampToValueAtTime(0.22, now + 0.6);
+      this.pumpHouseGain.connect(this.masterGain);
+
+      // Low sump chamber resonance (44Hz)
+      this.pumpHouseOsc1 = this.ctx.createOscillator();
+      this.pumpHouseOsc1.type = 'triangle';
+      this.pumpHouseOsc1.frequency.setValueAtTime(44.0, now);
+
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(115, now);
+
+      this.pumpHouseOsc1.connect(lp);
+      lp.connect(this.pumpHouseGain);
+      this.pumpHouseOsc1.start(now);
+
+      // Subtle damp pipe condensation / water seepage hiss
+      const noiseBuf = this._createWhiteNoiseBuffer(2.0);
+      if (noiseBuf) {
+        this.pumpHouseNoiseSrc = this.ctx.createBufferSource();
+        this.pumpHouseNoiseSrc.buffer = noiseBuf;
+        this.pumpHouseNoiseSrc.loop = true;
+
+        const bp = this.ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(520, now);
+        bp.Q.setValueAtTime(2.2, now);
+
+        const nGain = this.ctx.createGain();
+        nGain.gain.setValueAtTime(0.09, now);
+
+        this.pumpHouseNoiseSrc.connect(bp);
+        bp.connect(nGain);
+        nGain.connect(this.pumpHouseGain);
+        this.pumpHouseNoiseSrc.start(now);
+      }
+    } else {
+      if (!this.isPumpHouseAudioActive) return;
+      this.isPumpHouseAudioActive = false;
+
+      if (this.pumpHouseGain) {
+        this.pumpHouseGain.gain.setValueAtTime(this.pumpHouseGain.gain.value, now);
+        this.pumpHouseGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.4);
+        setTimeout(() => {
+          try {
+            if (this.pumpHouseOsc1) { this.pumpHouseOsc1.stop(); this.pumpHouseOsc1.disconnect(); }
+            if (this.pumpHouseNoiseSrc) { this.pumpHouseNoiseSrc.stop(); this.pumpHouseNoiseSrc.disconnect(); }
+            if (this.pumpHouseGain) { this.pumpHouseGain.disconnect(); }
+          } catch {}
+          this.pumpHouseOsc1 = null;
+          this.pumpHouseNoiseSrc = null;
+          this.pumpHouseGain = null;
         }, 450);
       }
     }

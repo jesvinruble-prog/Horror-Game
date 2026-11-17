@@ -10,6 +10,7 @@ import { Sector5Interior } from './Sector5Interior.js';
 import { ReactorInterior } from './ReactorInterior.js';
 import { TurbineInterior } from './TurbineInterior.js';
 import { Room4Interior } from './Room4Interior.js';
+import { Room2Interior } from './Room2Interior.js';
 
 export class MapLoader {
   constructor(scene) {
@@ -54,6 +55,9 @@ export class MapLoader {
 
     // Sector 04 Reactor Building Abyss Interior (Room 4)
     this.room4Interior = null;
+
+    // Room 02 Dark Auxiliary Pump House Abyss Interior
+    this.room2Interior = null;
 
     // Catwalk mesh list for footstep audio determination
     this.catwalkMeshes = new Set();
@@ -295,6 +299,12 @@ export class MapLoader {
 
     // 3.9. Build Sector 04 Reactor Building (Room 4) out in the abyss (X: 850, Y: 30, Z: 400)
     this.room4Interior = new Room4Interior(this.scene, this.colliders);
+
+    // 3.10. Build Room 02 Dark Auxiliary Pump House out in the abyss (X: 1000, Y: 30, Z: 400)
+    this.room2Interior = new Room2Interior(this.scene, this.colliders);
+    if (this.room2Interior && this.room2Interior.catwalkMeshes) {
+      this.room2Interior.catwalkMeshes.forEach((m) => this.catwalkMeshes.add(m));
+    }
 
     // 4. Atmospheric lighting & beacons
     this._addAtmosphericProps();
@@ -701,6 +711,7 @@ export class MapLoader {
     this.outdoorSpawns = [
       { name: 'South Delivery Courtyard', pos: new THREE.Vector3(35, safeGroundY + 0.1, 65), yaw: -0.1 },
       { name: 'Sector 04 Reactor Building Door', pos: new THREE.Vector3(0.8, 6.495 + 0.1, -3.5), yaw: Math.PI },
+      { name: 'Room 02 Auxiliary Pump House Door', pos: new THREE.Vector3(0.7, 6.439 + 0.1, -12.6), yaw: 0.0 },
       { name: 'Main Gate Access Road', pos: new THREE.Vector3(0, safeGroundY + 0.1, 95), yaw: 0.0 },
       { name: 'East Transformer Perimeter', pos: new THREE.Vector3(45, safeGroundY + 0.1, 25), yaw: -Math.PI / 4 },
       { name: 'West Exterior Walkway', pos: new THREE.Vector3(-35, safeGroundY + 0.1, 70), yaw: 0.1 }
@@ -1534,6 +1545,11 @@ export class MapLoader {
     // Update Sector 04 Reactor Building (Room 4) Cherenkov crater & CRT monitors
     if (this.room4Interior) {
       this.room4Interior.update(delta, time);
+    }
+
+    // Update Room 02 Auxiliary Pump House flickering lamp, dripping water & puddle ripples
+    if (this.room2Interior) {
+      this.room2Interior.update(delta, time);
     }
   }
 }

@@ -6,6 +6,7 @@
 
 import * as THREE from 'three';
 import { ROOM4_CONFIG, isPointInRoom4Crater } from './Room4Interior.js';
+import { ROOM2_CONFIG, isPointInRoom2Water, getRoom2NoiseRadius } from './Room2Interior.js';
 
 export class PlayerController {
   constructor(camera, domElement, mapLoader, audioManager) {
@@ -60,7 +61,11 @@ export class PlayerController {
     this.isInsideReactor = false;
     this.isInsideSector3 = false;
     this.isInsideRoom4 = false;
+    this.isInsideRoom2 = false;
     this.onInteractPressed = null;
+
+    // Monster hearing acoustic event payload
+    this.lastNoiseEvent = null;
 
     // Footstep distance tracker
     this.footstepDistance = 0.0;
@@ -370,6 +375,18 @@ export class PlayerController {
           this.position.x = Math.max(ox - 16.75, Math.min(ox + 16.75, this.position.x));
           this.position.z = Math.min(oz + 8.55, this.position.z);
         }
+      } else if (this.isInsideRoom2) {
+        // Room 02 Auxiliary Pump House envelope clamp (Origin: 1000, 30, 400; 34.8m x 18.1m + south exit vestibule)
+        const ox = ROOM2_CONFIG.origin.x;
+        const oz = ROOM2_CONFIG.origin.z;
+        const doorWorldX = ox + ROOM2_CONFIG.doorLocalX;
+        if (this.position.z > oz + 8.65) {
+          this.position.x = Math.max(doorWorldX - 1.45, Math.min(doorWorldX + 1.45, this.position.x));
+          this.position.z = Math.min(oz + 11.45, this.position.z);
+        } else {
+          this.position.x = Math.max(ox - 16.75, Math.min(ox + 16.75, this.position.x));
+          this.position.z = Math.max(oz - 8.55, this.position.z);
+        }
       } else {
         // Soft clamp within exterior perimeter containment fence (fence is at X: [-77.40, 76.20], Z: [-128.40, 125.20])
         const minX = this.mapLoader?.usingFallback ? -122 : -76.6;
@@ -380,7 +397,7 @@ export class PlayerController {
         this.position.z = Math.max(minZ, Math.min(maxZ, this.position.z));
       }
 
-      // Accumulate distance for footstep audio
+      // Accumulate distance for footstep audio & water splash / monster hearing propagation
       const distStep = Math.hypot(moveX, moveZ);
       this.footstepDistance += distStep;
 
@@ -388,7 +405,39 @@ export class PlayerController {
       if (this.footstepDistance >= stepInterval) {
         this.footstepDistance = 0;
         const isCatwalk = this.mapLoader.isCatwalkSurface(this.lastGroundMesh);
-        this.audioManager.playFootstep(isSprinting, isCatwalk);
+        const waterInfo = (this.isInsideRoom2 && !isCatwalk)
+          ? isPointInRoom2Water(this.position.x, this.position.z, this.position.y)
+          : { inWater: false, depth: 0, zoneName: null };
+
+        if (waterInfo.inWater) {
+          if (typeof this.audioManager.playWaterSplash === 'function') {
+            this.audioManager.playWaterSplash(isSprinting, this.isCrouched);
+          } else {
+            this.audioManager.playFootstep(isSprinting, false);
+          }
+          if (this.mapLoader.room2Interior && typeof this.mapLoader.room2Interior.spawnFootstepRipple === 'function') {
+            this.mapLoader.room2Interior.spawnFootstepRipple(this.position.x, this.position.z);
+          }
+        } else {
+          this.audioManager.playFootstep(isSprinting, isCatwalk);
+        }
+
+        const noiseRadius = getRoom2NoiseRadius(isSprinting, this.isCrouched, waterInfo.inWater);
+        this.lastNoiseEvent = {
+          type: waterInfo.inWater ? 'water_splash' : (isCatwalk ? 'catwalk_step' : 'footstep'),
+          radius: noiseRadius,
+          x: this.position.x,
+          y: this.position.y,
+          z: this.position.z,
+          zoneName: waterInfo.zoneName,
+          isSprinting,
+          isCrouched: this.isCrouched,
+          inWater: waterInfo.inWater,
+          timestamp: Date.now(),
+        };
+        if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('player-noise', { detail: this.lastNoiseEvent }));
+        }
       }
     }
 
@@ -398,12 +447,13 @@ export class PlayerController {
         // Flat reinforced concrete floor at Y = 30.1
         // Rigid floor lock: player stays cleanly grounded with zero jitter
         this.position.y = 30.1;
-      } else if (this.isInsideSector3 || this.isInsideRoom4) {
-        // Multi-level Interior (Ground floor 30.0, Raised platform + stairs)
+      } else if (this.isInsideSector3 || this.isInsideRoom4 || this.isInsideRoom2) {
+        // Multi-level Interior (Ground floor 30.0, recessed Room 2 trench 29.68, raised platform/catwalk + stairs)
         this._groundProbePos.set(this.position.x, this.position.y + 2.5, this.position.z);
         this.floorRaycaster.ray.origin.copy(this._groundProbePos);
 
-        const intersects = this.floorRaycaster.intersectObjects(this.mapLoader.colliders, true);
+        const intersects = this.floorRaycaster.intersectObjects(this.mapLoader.colliders, true)
+          .filter((h) => !(h.object && h.object.userData && h.object.userData.isRailingBarrier));
         if (intersects.length > 0) {
           const hit = intersects[0];
           this.lastGroundMesh = hit.object;
@@ -418,7 +468,8 @@ export class PlayerController {
         } else {
           this.position.y = THREE.MathUtils.damp(this.position.y, 30.0, 12, delta);
         }
-        if (this.position.y < 29.85) {
+        const floorSafetyMin = this.isInsideRoom2 ? 29.40 : 29.85;
+        if (this.position.y < floorSafetyMin) {
           this.position.y = 30.0;
         }
       } else {
@@ -548,7 +599,7 @@ export class PlayerController {
     }
 
     // 2. Multi-elevation raycast checks against 3D mesh colliders
-    const probeHeights = [0.4, 1.1];
+    const probeHeights = [0.35, 1.0];
     for (let i = 0; i < probeHeights.length; i++) {
       const checkHeight = probeHeights[i];
       const origin = new THREE.Vector3(this.position.x, this.position.y + checkHeight, this.position.z);
@@ -569,6 +620,10 @@ export class PlayerController {
           if (hit.object && hit.object.userData && hit.object.userData.isWalkableStep) {
             continue;
           }
+          // Solid railing & staircase barriers block unconditionally from all angles
+          if (hit.object && hit.object.userData && hit.object.userData.isRailingBarrier) {
+            return true;
+          }
           // Ignore horizontal floors/ground planes
           if (hit.face && hit.face.normal) {
             if (hit.face.normal.y > 0.6) {
@@ -576,6 +631,50 @@ export class PlayerController {
             }
           }
           return true; // Wall or obstacle collision detected
+        }
+      }
+    }
+
+    // 3. Radial body-clearance check around target point against interior staircase & catwalk railing barriers
+    // Prevents diagonal or parallel grazing slip-through off stairs and platforms
+    if (this.isInsideSector3 || this.isInsideRoom4 || this.isInsideRoom2 || this.isInsideReactor || this.isInsideSector5) {
+      const barrierColliders = this.mapLoader.colliders.filter(
+        (c) => c && c.userData && c.userData.isRailingBarrier
+      );
+      if (barrierColliders.length > 0) {
+        const railRadius = 0.36;
+        const diag = 0.70710678;
+        const radialDirs = [
+          new THREE.Vector3(1, 0, 0),
+          new THREE.Vector3(-1, 0, 0),
+          new THREE.Vector3(0, 0, 1),
+          new THREE.Vector3(0, 0, -1),
+          new THREE.Vector3(diag, 0, diag),
+          new THREE.Vector3(-diag, 0, diag),
+          new THREE.Vector3(diag, 0, -diag),
+          new THREE.Vector3(-diag, 0, -diag),
+        ];
+        const moveVecX = targetX - this.position.x;
+        const moveVecZ = targetZ - this.position.z;
+
+        for (const h of probeHeights) {
+          const checkOrigin = new THREE.Vector3(targetX, this.position.y + h, targetZ);
+          for (const rDir of radialDirs) {
+            // Only test directions that move closer or perpendicular along target step
+            const rc = new THREE.Raycaster(checkOrigin, rDir, 0, railRadius);
+            const hits = rc.intersectObjects(barrierColliders, true);
+            if (hits.length > 0 && hits[0].distance < railRadius) {
+              // If already inside railRadius at current position, only block if moving closer toward hit
+              const curOrigin = new THREE.Vector3(this.position.x, this.position.y + h, this.position.z);
+              const curRc = new THREE.Raycaster(curOrigin, rDir, 0, railRadius);
+              const curHits = curRc.intersectObjects(barrierColliders, true);
+              if (curHits.length === 0 || hits[0].distance < curHits[0].distance - 0.0005) {
+                if (moveVecX * rDir.x + moveVecZ * rDir.z > 0.0001) {
+                  return true;
+                }
+              }
+            }
+          }
         }
       }
     }

@@ -42,7 +42,7 @@ export class ReactorInterior {
 
     // Exterior return position outside Dome 1 entrance vestibule
     this.exteriorReturnPos = new THREE.Vector3(43.5, 6.46, 8.11);
-    this.exteriorReturnYaw = -Math.PI / 2; // Facing away from door towards path
+    this.exteriorReturnYaw = Math.PI / 2; // Facing West (-X), away from door towards path
 
     // Exterior door world coordinates (at Dome 1 entrance vestibule face)
     this.exteriorDoorPos = new THREE.Vector3(46.12, 7.6, 8.11);
@@ -890,12 +890,23 @@ export class ReactorInterior {
     midBar.position.set(0, height * 0.55, 0);
     railGroup.add(midBar);
 
-    for (let i = 0; i < 12; i++) {
-      const a = (i * Math.PI * 2) / 12;
+    const segCount = 12;
+    const chordLen = 2 * radius * Math.sin(Math.PI / segCount) + 0.08;
+    for (let i = 0; i < segCount; i++) {
+      const a = (i * Math.PI * 2) / segCount;
       const postGeo = new THREE.CylinderGeometry(0.035, 0.035, height, 8);
       const post = new THREE.Mesh(postGeo, this.hazardMat);
       post.position.set(Math.cos(a) * radius, height / 2, Math.sin(a) * radius);
       railGroup.add(post);
+
+      const midA = a + Math.PI / segCount;
+      const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.16, height + 0.25, chordLen), this.hazardMat);
+      barrier.position.set(Math.cos(midA) * radius, (height + 0.15) / 2, Math.sin(midA) * radius);
+      barrier.rotation.y = -midA;
+      barrier.visible = false;
+      barrier.userData.isRailingBarrier = true;
+      railGroup.add(barrier);
+      this.colliders.push(barrier);
     }
     parentGroup.add(railGroup);
   }
@@ -924,6 +935,28 @@ export class ReactorInterior {
     const topE = new THREE.Mesh(barGeoZ, this.hazardMat);
     topE.position.set(halfW, height, 0);
     railGroup.add(topE);
+
+    // Solid invisible barrier hitboxes (West/East sides split around center Z=[-0.65..+0.65] inspection bridge)
+    for (const sz of [-halfL, halfL]) {
+      const barrierNS = new THREE.Mesh(new THREE.BoxGeometry(width + 0.12, height + 0.25, 0.18), this.hazardMat);
+      barrierNS.position.set(0, (height + 0.15) / 2, sz);
+      barrierNS.visible = false;
+      barrierNS.userData.isRailingBarrier = true;
+      railGroup.add(barrierNS);
+      this.colliders.push(barrierNS);
+    }
+    const wingLen = Math.max(0.2, halfL - 0.65);
+    const wingCenterOffset = 0.65 + wingLen / 2;
+    for (const sx of [-halfW, halfW]) {
+      for (const zDir of [-1, 1]) {
+        const barrierWE = new THREE.Mesh(new THREE.BoxGeometry(0.18, height + 0.25, wingLen), this.hazardMat);
+        barrierWE.position.set(sx, (height + 0.15) / 2, zDir * wingCenterOffset);
+        barrierWE.visible = false;
+        barrierWE.userData.isRailingBarrier = true;
+        railGroup.add(barrierWE);
+        this.colliders.push(barrierWE);
+      }
+    }
 
     // Posts at corners and midpoints
     const postGeo = new THREE.CylinderGeometry(0.04, 0.04, height, 8);

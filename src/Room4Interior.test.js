@@ -68,25 +68,53 @@ test('Room4Interior matches real building size, oversized door at (0.8, 6.7, 2.9
   assert.ok(Math.abs(nsBox.max.z - 2.9) < 0.05, 'Sidewalk approach must terminate flush at door Z = 2.9');
   assert.ok(Math.abs(nsBox.max.y - 6.495) < 0.02, 'Sidewalk surface must sit flat at ground Y = 6.495');
 
-  // 4. Empty spot for final switch at back control desk (NO switch model inside)
-  assert.ok(room4.finalSwitchBayGroup, 'FinalSwitchEmptySpot group must exist');
+  // 4. Main Switchboard mount bay + Wall Lever assembly on South wall
+  assert.ok(room4.finalSwitchBayGroup, 'FinalSwitchMountBay group must exist');
   const bayMeshes = [];
   room4.finalSwitchBayGroup.traverse((obj) => {
     if (obj.isMesh) bayMeshes.push(obj);
   });
-  const emptyDeck = bayMeshes.find((m) => m.name === 'FinalSwitchEmptyMountDeck');
-  assert.ok(emptyDeck, 'FinalSwitchEmptyMountDeck must exist');
+  const mountDeck = bayMeshes.find((m) => m.name === 'FinalSwitchMountDeck');
+  assert.ok(mountDeck, 'FinalSwitchMountDeck must exist');
 
-  // Assert no switch/lever/button mesh rises above the flat mounting plate (Y > 0.99 local to desk)
-  const abovePlateMeshes = bayMeshes.filter((m) => {
-    m.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(m);
-    const localMaxY = box.max.y - (ROOM4_CONFIG.origin.y + ROOM4_CONFIG.deskPlatform.height);
-    return localMaxY > 1.02;
-  });
-  assert.equal(abovePlateMeshes.length, 0, 'Final switch spot must remain empty with zero switch meshes on top');
+  // Wall Lever starts UP (-0.78 rad) and smoothly pulls DOWN (-2.20 rad) on triggerWallLever(), mounted beside switchboard & connected flush to South wall
+  assert.ok(room4.wallLeverGroup, 'Room4WallLeverAssembly must exist');
+  assert.ok(room4.wallLeverPivot, 'Room4WallLeverPivot must exist');
+  assert.equal(room4.wallLeverPulled, false);
+  assert.ok(Math.abs(room4.wallLeverPivot.rotation.x - (-0.78)) < 0.01);
+  assert.ok(
+    Math.abs((ROOM4_CONFIG.deskPlatform.centerZ + ROOM4_CONFIG.deskPlatform.depth / 2) - room4.depth / 2) < 0.01,
+    'Control desk platform must connect flush to South wall'
+  );
+  assert.ok(
+    Math.abs(room4.wallLeverWorldPos.x - room4.mainSwitchWorldPos.x) < 1.6,
+    'Wall lever must sit right next to the main switchboard'
+  );
+
+  assert.equal(
+    room4.isNearWallLever(new THREE.Vector3(room4.wallLeverWorldPos.x, 30.79, room4.wallLeverWorldPos.z - 1.2)),
+    true,
+    'Player standing in front of wall lever must be in interaction range'
+  );
+  assert.equal(
+    room4.isNearWallLever(new THREE.Vector3(ROOM4_CONFIG.origin.x, 30.0, ROOM4_CONFIG.origin.z - 5.0)),
+    false,
+    'Player far across the hall must not trigger wall lever'
+  );
+
+  room4.group.visible = true;
+  assert.equal(room4.triggerWallLever(), true);
+  assert.equal(room4.triggerWallLever(), false, 'Second pull should be a no-op once lever is pulled down');
+  for (let i = 0; i < 30; i++) {
+    room4.update(1 / 30, i / 30);
+  }
+  assert.ok(
+    Math.abs(room4.wallLeverPivot.rotation.x - (-2.20)) < 0.02,
+    `Wall lever pivot must sweep down to -2.20 rad (got ${room4.wallLeverPivot.rotation.x})`
+  );
 
   // 5. Crater & room visibility default
+  room4.group.visible = false;
   assert.equal(room4.group.visible, false, 'Room 4 interior starts hidden until player enters');
   assert.ok(colliders.length > 20, 'Room 4 must register floor, wall, crater, booth, and desk colliders');
 });
@@ -206,5 +234,40 @@ test('Room4 floor produces zero vertical bounce over 2 seconds and staircase str
   const minY = Math.min(...ys);
   const maxY = Math.max(...ys);
   assert.ok(maxY - minY < 0.001, `Player Y must stay rock-steady on Room 4 floor without bouncing (min=${minY}, max=${maxY})`);
+
+  // Verify every cable loop has both endpoints anchored inside the West/East cable trays (Y = 4.4, |X| = 15.95)
+  const cableLoops = [];
+  room4.group.traverse((obj) => {
+    if (obj.isMesh && obj.name && obj.name.startsWith('Room4CableLoop_')) {
+      cableLoops.push(obj);
+    }
+  });
+  assert.equal(cableLoops.length, 4);
+  cableLoops.forEach((wire) => {
+    const [startPt, endPt] = wire.userData.endpoints;
+    assert.ok(Math.abs(startPt.y - 4.4) < 0.01 && Math.abs(endPt.y - 4.4) < 0.01, `${wire.name} must anchor both ends at tray height Y = 4.4`);
+    assert.ok(Math.abs(Math.abs(startPt.x) - 15.95) < 0.05 && Math.abs(Math.abs(endPt.x) - 15.95) < 0.05, `${wire.name} must anchor inside side cable tray`);
+  });
+
+  // Verify Room 4 platform guardrails and both staircases have solid isRailingBarrier hitboxes
+  room4.group.visible = true;
+  room4.group.updateMatrixWorld(true);
+  const r4Barriers = colliders.filter((c) => c.userData && c.userData.isRailingBarrier);
+  assert.ok(r4Barriers.length >= 9, `Room 4 must register platform + 4 staircase side barriers (got ${r4Barriers.length})`);
+
+  // Standing on left Room 4 staircase (X_local = -3.0, Y = 30.35, Z_local = 7.15 - 2.5 = 4.65)
+  controller.teleport(new THREE.Vector3(ROOM4_CONFIG.origin.x - 3.0, 30.35, ROOM4_CONFIG.origin.z + 4.65), Math.PI);
+  assert.equal(controller._checkCollision(ROOM4_CONFIG.origin.x - 3.85, ROOM4_CONFIG.origin.z + 4.65), true,
+    'Room 4 left stair outer handrail must block player');
+  assert.equal(controller._checkCollision(ROOM4_CONFIG.origin.x - 2.15, ROOM4_CONFIG.origin.z + 4.65), true,
+    'Room 4 left stair inner handrail must block player');
+  assert.equal(controller._checkCollision(ROOM4_CONFIG.origin.x - 3.0, ROOM4_CONFIG.origin.z + 4.95), false,
+    'Center of Room 4 left staircase must remain clear to climb');
+
+  // Standing on Room 4 raised platform behind center front guardrail (X_local = 0, Y = 30.75, Z_local = 6.0)
+  controller.teleport(new THREE.Vector3(ROOM4_CONFIG.origin.x, 30.75, ROOM4_CONFIG.origin.z + 6.0), 0);
+  assert.equal(controller._checkCollision(ROOM4_CONFIG.origin.x, ROOM4_CONFIG.origin.z + 5.25), true,
+    'Room 4 platform center guardrail must prevent walking off the ledge');
 });
+
 

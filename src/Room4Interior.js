@@ -16,6 +16,8 @@
  */
 
 import * as THREE from 'three';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 
 export const ROOM4_CONFIG = {
   origin: { x: 850.0, y: 30.0, z: 400.0 },
@@ -38,20 +40,20 @@ export const ROOM4_CONFIG = {
   // Central crater blocking radius & open arena radius
   craterCoreRadius: 2.65,
   craterCollisionRadius: 3.05,
-  // Back raised control desk & empty final switch mounting bay
+  // Back raised control desk & main switchboard mounting bay (flush against South wall Z = +9.05)
   deskPlatform: {
     centerX: 0.0,
-    centerZ: 7.05,
+    centerZ: 7.15,
     width: 9.2,
-    depth: 3.6,
+    depth: 3.8,
     height: 0.75,
   },
   finalSwitchSpot: {
     localX: 0.0,
     localY: 1.70,
-    localZ: 7.40,
-    clearWidth: 1.50,
-    clearDepth: 0.76,
+    localZ: 8.45,
+    clearWidth: 1.72,
+    clearDepth: 0.96,
   },
 };
 
@@ -129,6 +131,24 @@ export class Room4Interior {
     this.amberBeacons = [];
     this.whiteGlowMats = [];
     this.finalSwitchBayGroup = null;
+    this.switchboardMesh = null;
+    this.wallLeverGroup = null;
+    this.wallLeverPivot = null;
+    this.wallLeverPulled = false;
+    this.wallLeverAnimProgress = 0;
+    this.wallLeverEngagedAge = 0;
+    this.wallLeverArmedLedMat = null;
+    this.wallLeverEngagedLedMat = null;
+    this.wallLeverWorldPos = new THREE.Vector3(
+      this.origin.x + 1.42,
+      this.origin.y + 2.31,
+      this.origin.z + this.depth / 2 - 0.14
+    );
+    this.mainSwitchWorldPos = new THREE.Vector3(
+      this.origin.x,
+      this.origin.y + 1.70,
+      this.origin.z + ROOM4_CONFIG.finalSwitchSpot.localZ
+    );
     this.exteriorPathMeshes = [];
 
     this._buildMaterials();
@@ -344,12 +364,6 @@ export class Room4Interior {
       color: 0x141619,
       roughness: 0.82,
       metalness: 0.10,
-    });
-
-    this.copperTipMat = new THREE.MeshStandardMaterial({
-      color: 0xd97706,
-      roughness: 0.30,
-      metalness: 0.85,
     });
 
     // Diamond plate stair treads & platform deck
@@ -1164,13 +1178,28 @@ export class Room4Interior {
     );
     platBase.position.set(0, cfg.height / 2, 0);
     areaGroup.add(platBase);
-    this.colliders.push(platBase);
+
+    // Solid under-platform front/side colliders excluding the two staircase chutes (X: [-4.05..-1.95] & [+1.95..+4.05])
+    // so sprinting up the stairs never hits a hidden vertical lip at the top step
+    const underSegs = [
+      { w: 1.95, x: -5.025 }, // Outer left wing
+      { w: 3.90, x: 0.0 },    // Center section between stairs
+      { w: 1.95, x: 5.025 },  // Outer right wing
+    ];
+    for (const seg of underSegs) {
+      const underBox = new THREE.Mesh(new THREE.BoxGeometry(seg.w, cfg.height, cfg.depth), this.concreteWallMat);
+      underBox.position.set(seg.x, cfg.height / 2, 0);
+      underBox.visible = false;
+      areaGroup.add(underBox);
+      this.colliders.push(underBox);
+    }
 
     const platDeck = new THREE.Mesh(
       new THREE.BoxGeometry(cfg.width - 0.1, 0.04, cfg.depth - 0.1),
       this.deckMat
     );
     platDeck.position.set(0, cfg.height + 0.02, 0);
+    platDeck.userData.isWalkableStep = true;
     areaGroup.add(platDeck);
     this.colliders.push(platDeck);
 
@@ -1268,6 +1297,18 @@ export class Room4Interior {
         const midPost = new THREE.Mesh(new THREE.CylinderGeometry(0.036, 0.036, 1.08, 8), this.craneYellowMat);
         midPost.position.set(railX, cfg.height * 0.5 + 0.54, (stairStartZ + platRailZ) / 2);
         areaGroup.add(midPost);
+
+        // Solid invisible vertical barrier hitbox along staircase railing
+        const stairRailBarrierH = cfg.height + 1.35;
+        const stairRailBarrier = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, stairRailBarrierH, handrailRunLen + 0.16),
+          this.craneYellowMat
+        );
+        stairRailBarrier.position.set(railX, stairRailBarrierH / 2 - 0.10, railMidZ);
+        stairRailBarrier.visible = false;
+        stairRailBarrier.userData.isRailingBarrier = true;
+        areaGroup.add(stairRailBarrier);
+        this.colliders.push(stairRailBarrier);
       }
     }
 
@@ -1286,100 +1327,359 @@ export class Room4Interior {
     ];
     railSegments.forEach((seg) => this._addRailingSegment(areaGroup, seg.x1, cfg.height, seg.z1, seg.x2, seg.z2, 1.05));
 
-    // 4. Control Desk Consoles Flanking an EXPLICITLY EMPTY Center Final Switch Spot
+    // 4. Unified Wall-Connected Control Desk Bench + Main Switchboard Pedestal (flush to South wall)
     const deskY = cfg.height; // 0.75
-    const deskZ = 0.35; // 7.40 local
+    const backWallLocalZ = this.depth / 2 - cfg.centerZ; // 9.05 - 7.15 = +1.90
+    const deskDepth = 1.20; // Spans cleanly to backWallLocalZ = +1.90
+    const deskZ = backWallLocalZ - deskDepth / 2; // +1.30 (Z_hall = 8.45), front edge +0.70
 
-    // Left & Right Telemetry Wing Consoles (X = -2.2 and X = +2.2)
-    for (const side of [-1, 1]) {
-      const wingX = side * 2.10;
-      const wingBody = new THREE.Mesh(new THREE.BoxGeometry(2.15, 0.96, 1.02), this.steelMat);
-      wingBody.position.set(wingX, deskY + 0.48, deskZ);
-      areaGroup.add(wingBody);
-      this.colliders.push(wingBody);
+    // Left Wing Console (-2.37, flush to South wall & joined seamlessly to center pedestal)
+    const leftWingBody = new THREE.Mesh(new THREE.BoxGeometry(2.80, 0.95, deskDepth), this.steelMat);
+    leftWingBody.position.set(-2.37, deskY + 0.475, deskZ);
+    areaGroup.add(leftWingBody);
+    this.colliders.push(leftWingBody);
 
-      const wingSloped = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.18, 0.66), this.castIronMat);
-      wingSloped.position.set(wingX, deskY + 1.02, deskZ + 0.08);
-      wingSloped.rotation.x = 0.24;
-      areaGroup.add(wingSloped);
+    const leftSloped = new THREE.Mesh(new THREE.BoxGeometry(2.40, 0.18, 0.68), this.castIronMat);
+    leftSloped.position.set(-2.37, deskY + 1.02, deskZ - 0.08);
+    leftSloped.rotation.x = 0.24;
+    areaGroup.add(leftSloped);
 
-      // CRT Monitors on wings facing North (-Z) toward approaching player
-      const monBox = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.60, 0.44), this.steelMat);
-      monBox.position.set(wingX, deskY + 1.42, deskZ + 0.22);
-      areaGroup.add(monBox);
+    const leftMonBox = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.60, 0.44), this.steelMat);
+    leftMonBox.position.set(-2.37, deskY + 1.42, deskZ + 0.24);
+    areaGroup.add(leftMonBox);
 
-      const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.48), this.crtTelemetryMat);
-      screen.rotation.y = Math.PI; // Faces -Z (front of desk)
-      screen.position.set(wingX, deskY + 1.42, deskZ - 0.01);
-      areaGroup.add(screen);
+    const leftScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.48), this.crtTelemetryMat);
+    leftScreen.rotation.y = Math.PI;
+    leftScreen.position.set(-2.37, deskY + 1.42, deskZ + 0.01);
+    areaGroup.add(leftScreen);
 
-      // Small indicator buttons on wings (far outside center bay)
-      for (let b = -0.7; b <= 0.7; b += 0.35) {
-        const btn = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8),
-          b < 0 ? this.greenExitMat : this.amberBeaconMat
-        );
-        btn.position.set(wingX + b, deskY + 1.12, deskZ - 0.14);
-        areaGroup.add(btn);
-      }
+    for (let b = -0.7; b <= 0.7; b += 0.35) {
+      const btn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8),
+        b < 0 ? this.greenExitMat : this.amberBeaconMat
+      );
+      btn.position.set(-2.37 + b, deskY + 1.12, deskZ - 0.28);
+      areaGroup.add(btn);
     }
 
-    // 5. EMPTY CENTER DESK PEDESTAL SPOT FOR USER'S FINAL SWITCH MODEL
-    // Clear flat top surface at local (0, 1.70, 7.40), 1.50m W x 0.76m D — NO switch 3D model placed!
+    // Right Wing Bench & Outer Telemetry Console (flat surface behind/under Wall Lever at X = +1.42; CRT shifted outer right at +2.85)
+    const rightWingBody = new THREE.Mesh(new THREE.BoxGeometry(2.80, 0.95, deskDepth), this.steelMat);
+    rightWingBody.position.set(2.37, deskY + 0.475, deskZ);
+    areaGroup.add(rightWingBody);
+    this.colliders.push(rightWingBody);
+
+    // Continuous brushed steel benchtop across right wing flush into South wall
+    const rightBenchTop = new THREE.Mesh(new THREE.BoxGeometry(2.78, 0.04, deskDepth - 0.02), this.pipeSilverMat);
+    rightBenchTop.position.set(2.37, deskY + 0.95, deskZ);
+    areaGroup.add(rightBenchTop);
+
+    const rightSloped = new THREE.Mesh(new THREE.BoxGeometry(1.75, 0.18, 0.68), this.castIronMat);
+    rightSloped.position.set(2.88, deskY + 1.02, deskZ - 0.08);
+    rightSloped.rotation.x = 0.24;
+    areaGroup.add(rightSloped);
+
+    const rightMonBox = new THREE.Mesh(new THREE.BoxGeometry(0.84, 0.60, 0.44), this.steelMat);
+    rightMonBox.position.set(2.88, deskY + 1.42, deskZ + 0.24);
+    areaGroup.add(rightMonBox);
+
+    const rightScreen = new THREE.Mesh(new THREE.PlaneGeometry(0.72, 0.48), this.crtTelemetryMat);
+    rightScreen.rotation.y = Math.PI;
+    rightScreen.position.set(2.88, deskY + 1.42, deskZ + 0.01);
+    areaGroup.add(rightScreen);
+
+    for (let b = -0.52; b <= 0.52; b += 0.34) {
+      const btn = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.035, 0.035, 0.04, 8),
+        b < 0 ? this.greenExitMat : this.amberBeaconMat
+      );
+      btn.position.set(2.88 + b, deskY + 1.12, deskZ - 0.28);
+      areaGroup.add(btn);
+    }
+
+    // 5. MAIN SWITCHBOARD PEDESTAL BAY WITH UPLOADED 3D MODEL (CONNECTED FLUSH TO SOUTH WALL)
     this.finalSwitchBayGroup = new THREE.Group();
-    this.finalSwitchBayGroup.name = 'FinalSwitchEmptySpot';
+    this.finalSwitchBayGroup.name = 'FinalSwitchMountBay';
     this.finalSwitchBayGroup.position.set(0, deskY, deskZ);
 
-    const centerPedestal = new THREE.Mesh(new THREE.BoxGeometry(1.90, 0.95, 0.94), this.castIronMat);
+    const centerPedestal = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.95, deskDepth), this.castIronMat);
     centerPedestal.position.set(0, 0.475, 0);
     this.finalSwitchBayGroup.add(centerPedestal);
     this.colliders.push(centerPedestal);
 
-    // Clean flat top mounting deck (top surface Y = 0.95 above platform -> 1.70m local)
-    const emptyDeckPlate = new THREE.Mesh(
+    // Clean flat top mounting deck (top surface Y = 0.97 above platform -> 1.72m local)
+    const switchDeckPlate = new THREE.Mesh(
       new THREE.BoxGeometry(ROOM4_CONFIG.finalSwitchSpot.clearWidth, 0.04, ROOM4_CONFIG.finalSwitchSpot.clearDepth),
       this.pipeSilverMat
     );
-    emptyDeckPlate.name = 'FinalSwitchEmptyMountDeck';
-    emptyDeckPlate.position.set(0, 0.95, 0);
-    this.finalSwitchBayGroup.add(emptyDeckPlate);
+    switchDeckPlate.name = 'FinalSwitchMountDeck';
+    switchDeckPlate.position.set(0, 0.95, 0);
+    this.finalSwitchBayGroup.add(switchDeckPlate);
 
-    // Subtle perimeter hazard frame around the empty spot (keeps the whole top pad open and unobstructed)
-    const padBorderF = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.025, 0.06), this.hazardMat);
-    padBorderF.position.set(0, 0.97, -0.40);
+    const padBorderF = new THREE.Mesh(new THREE.BoxGeometry(1.80, 0.025, 0.06), this.hazardMat);
+    padBorderF.position.set(0, 0.97, -0.50);
     this.finalSwitchBayGroup.add(padBorderF);
-    const padBorderB = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.025, 0.06), this.hazardMat);
-    padBorderB.position.set(0, 0.97, 0.40);
+    const padBorderB = new THREE.Mesh(new THREE.BoxGeometry(1.80, 0.025, 0.06), this.hazardMat);
+    padBorderB.position.set(0, 0.97, 0.50);
     this.finalSwitchBayGroup.add(padBorderB);
-    for (const bx of [-0.70, 0.70]) {
-      for (const bz of [-0.32, 0.32]) {
-        const boltPad = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.015, 8), this.brassMat);
-        boltPad.position.set(bx, 0.975, bz);
-        this.finalSwitchBayGroup.add(boltPad);
-      }
+
+    // Wall-bolted rear steel cable chase uniting Left Wing, Center Pedestal, and Right Wing flush to South wall
+    const rearCableChase = new THREE.Mesh(new THREE.BoxGeometry(7.52, 0.20, 0.16), this.castIronMat);
+    rearCableChase.position.set(0, 1.05, deskDepth / 2 - 0.08);
+    this.finalSwitchBayGroup.add(rearCableChase);
+
+    // Wall-mounted steel power backplate & busbar housing connecting switchboard cabinet directly to the South wall
+    const wallBusBacking = new THREE.Mesh(new THREE.BoxGeometry(1.78, 1.02, 0.26), this.steelMat);
+    wallBusBacking.position.set(0, 1.46, deskDepth / 2 - 0.13);
+    this.finalSwitchBayGroup.add(wallBusBacking);
+
+    const wallBusTrim = new THREE.Mesh(new THREE.BoxGeometry(1.84, 0.10, 0.30), this.castIronMat);
+    wallBusTrim.position.set(0, 1.98, deskDepth / 2 - 0.15);
+    this.finalSwitchBayGroup.add(wallBusTrim);
+
+    // Short vertical steel riser conduits + wall junction box sitting cleanly BELOW the wall sign
+    for (const cx of [-0.52, 0.52]) {
+      const busPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.065, 0.44, 10), this.steelMat);
+      busPipe.position.set(cx, 2.22, deskDepth / 2 - 0.08);
+      this.finalSwitchBayGroup.add(busPipe);
+
+      const wallFlange = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.16), this.castIronMat);
+      wallFlange.position.set(cx, 2.46, deskDepth / 2 - 0.08);
+      this.finalSwitchBayGroup.add(wallFlange);
     }
 
-    // Recessed power conduit running from back of pedestal into back wall
-    const deskConduit = new THREE.Mesh(new THREE.CylinderGeometry(0.10, 0.10, 1.75, 10), this.steelMat);
-    deskConduit.rotation.x = Math.PI / 2;
-    deskConduit.position.set(0, 0.35, 1.25);
-    this.finalSwitchBayGroup.add(deskConduit);
-
+    this._loadMainSwitchboard(this.finalSwitchBayGroup);
     areaGroup.add(this.finalSwitchBayGroup);
 
-    // Back Wall Sign directly behind empty Final Switch Desk
+    // 6. INTERACTIVE WALL BREAKER LEVER MOUNTED RIGHT NEXT TO THE UPLOADED 3D SWITCHBOARD
+    this._buildWallLever(areaGroup);
+
+    // Back Wall Sign directly above Main Switchboard & Wall Lever (completely unobstructed)
     const switchSignMat = this._createSignMaterial(
       'FINAL SHUTDOWN CONTROL BAY',
-      'CLEAR MOUNTING STATION — REACTOR SCRAM INTERFACE',
+      'MAIN SWITCHBOARD — PULL WALL LEVER [E]',
       '#0f172a',
       '#facc15'
     );
     const switchSign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 0.78), switchSignMat);
     switchSign.rotation.y = Math.PI; // Faces North (-Z)
-    switchSign.position.set(0, 3.65, this.depth / 2 - cfg.centerZ - 0.08);
+    switchSign.position.set(0, 3.65, backWallLocalZ - 0.08);
     areaGroup.add(switchSign);
 
     this.group.add(areaGroup);
+  }
+
+  /**
+   * Loads the uploaded Draco-compressed switchboard GLB onto the center pedestal bay.
+   * @param {THREE.Group} parentGroup
+   */
+  _loadMainSwitchboard(parentGroup) {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+
+    const loader = new GLTFLoader();
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('/draco/');
+    loader.setDRACOLoader(dracoLoader);
+
+    const candidateUrls = [
+      '/models/power_plant_switchboard_1-compressed-compressed.glb',
+      '/power_plant_switchboard_1-compressed-compressed.glb',
+    ];
+
+    const tryLoad = (idx) => {
+      if (idx >= candidateUrls.length) {
+        console.warn('Sector 4 switchboard GLB failed to load.');
+        return;
+      }
+
+      loader.load(
+        candidateUrls[idx],
+        (gltf) => {
+          const model = gltf.scene;
+          model.name = 'Room4MainSwitchboardGLB';
+          model.updateMatrixWorld(true);
+
+          const rawBox = new THREE.Box3().setFromObject(model);
+          const rawSize = new THREE.Vector3();
+          const rawCenter = new THREE.Vector3();
+          rawBox.getSize(rawSize);
+          rawBox.getCenter(rawCenter);
+
+          // Scale cleanly onto the 1.72m x 0.96m center pedestal bay and rotate 180deg so gauges face North (-Z)
+          const scaleX = rawSize.x > 0 ? 1.66 / rawSize.x : 1.0;
+          const scaleZ = rawSize.z > 0 ? 0.94 / rawSize.z : 1.0;
+          const scale = Math.min(scaleX, scaleZ);
+
+          const holder = new THREE.Group();
+          holder.name = 'Room4MainSwitchboardHolder';
+          holder.rotation.y = Math.PI;
+          model.scale.setScalar(scale);
+          // Center horizontally on mount pad and tuck raw scan base skirt flush into Y = 0.97 deck
+          model.position.set(
+            -rawCenter.x * scale,
+            0.945 - rawBox.min.y * scale,
+            -rawCenter.z * scale
+          );
+
+          model.traverse((child) => {
+            if (child.isMesh) {
+              child.frustumCulled = true;
+              child.castShadow = true;
+              child.receiveShadow = true;
+            }
+          });
+
+          holder.add(model);
+          this.switchboardMesh = holder;
+          parentGroup.add(holder);
+          dracoLoader.dispose();
+          console.log('Sector 4 Main Switchboard GLB loaded successfully!');
+        },
+        undefined,
+        () => tryLoad(idx + 1)
+      );
+    };
+
+    tryLoad(0);
+  }
+
+  /**
+   * Builds an interactive heavy industrial wall breaker lever on the South wall
+   * directly beside the uploaded 3D main switchboard model. Pressing [E] pulls it down.
+   * @param {THREE.Group} areaGroup
+   */
+  _buildWallLever(areaGroup) {
+    const cfg = ROOM4_CONFIG.deskPlatform;
+    const backWallLocalZ = this.depth / 2 - cfg.centerZ; // 9.05 - 7.15 = +1.90
+    const leverX = 1.42; // Directly next to center main switchboard GLB
+    const leverY = cfg.height + 1.56; // 2.31m above hall floor (cleanly above desk top at 1.70m)
+    const leverZ = backWallLocalZ - 0.14; // Flush on inner face of South concrete wall
+
+    this.wallLeverGroup = new THREE.Group();
+    this.wallLeverGroup.name = 'Room4WallLeverAssembly';
+    this.wallLeverGroup.position.set(leverX, leverY, leverZ);
+
+    // 1. Cast-iron heavy switchgear housing + mounting plate
+    const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.22, 0.06), this.steelMat);
+    backPlate.position.set(0, 0, 0.09);
+    this.wallLeverGroup.add(backPlate);
+
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.08, 0.24), this.castIronMat);
+    housing.position.set(0, 0, -0.02);
+    this.wallLeverGroup.add(housing);
+    this.colliders.push(housing);
+
+    // Yellow hazard trim top & bottom
+    for (const ty of [-0.49, 0.49]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.07, 0.03), this.hazardMat);
+      strip.position.set(0, ty, -0.15);
+      this.wallLeverGroup.add(strip);
+    }
+
+    // Faceplate label mounted cleanly above lever throw arc
+    const plateMat = this._createSignMaterial('MAIN BREAKER', 'PRESS [E] TO PULL DOWN', '#0f172a', '#facc15');
+    const plateMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.18), plateMat);
+    plateMesh.rotation.y = Math.PI; // Face North (-Z)
+    plateMesh.position.set(0, 0.36, -0.155);
+    this.wallLeverGroup.add(plateMesh);
+
+    // Armed (Red) & Engaged (Green) Indicator Lamps cleanly between nameplate and lever pivot
+    this.wallLeverArmedLedMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      emissive: 0xef4444,
+      emissiveIntensity: 2.2,
+      roughness: 0.25,
+    });
+    this.wallLeverEngagedLedMat = new THREE.MeshStandardMaterial({
+      color: 0x052e16,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.15,
+      roughness: 0.3,
+    });
+
+    const redLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.06, 12), this.wallLeverArmedLedMat);
+    redLamp.rotation.x = Math.PI / 2;
+    redLamp.position.set(-0.16, 0.19, -0.15);
+    this.wallLeverGroup.add(redLamp);
+
+    const greenLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.06, 12), this.wallLeverEngagedLedMat);
+    greenLamp.rotation.x = Math.PI / 2;
+    greenLamp.position.set(0.16, 0.19, -0.15);
+    this.wallLeverGroup.add(greenLamp);
+
+    // Mechanical vertical slot plate on lower housing front face
+    const slotPlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.04), this.steelMat);
+    slotPlate.position.set(0, -0.18, -0.145);
+    this.wallLeverGroup.add(slotPlate);
+
+    // 2. Pivoting Lever Handle Arm (starts UP & OUT at rotation.x = -0.78, sweeps DOWN to -2.20 on [E])
+    this.wallLeverPivot = new THREE.Group();
+    this.wallLeverPivot.name = 'Room4WallLeverPivot';
+    this.wallLeverPivot.position.set(0, -0.18, -0.17);
+    this.wallLeverPivot.rotation.x = -0.78; // Initial UP position clear of nameplate and LEDs
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.070, 0.070, 0.14, 12), this.chromeMat);
+    hub.rotation.z = Math.PI / 2;
+    this.wallLeverPivot.add(hub);
+
+    const armShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.034, 0.46, 10), this.chromeMat);
+    armShaft.position.set(0, 0.23, 0);
+    this.wallLeverPivot.add(armShaft);
+
+    // Bright red T-bar grip handle at tip of lever
+    const tGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.32, 12), this.redPipeMat);
+    tGrip.rotation.z = Math.PI / 2;
+    tGrip.position.set(0, 0.46, 0);
+    this.wallLeverPivot.add(tGrip);
+
+    this.wallLeverGroup.add(this.wallLeverPivot);
+    areaGroup.add(this.wallLeverGroup);
+
+    // 3. Direct Armored Conduit Coupling Wall Lever Right Into Main Switchboard Backplate & Desk
+    const linkStartX = 0.86;
+    const linkEndX = leverX - 0.33;
+    const linkLen = linkEndX - linkStartX;
+    const horizPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, linkLen + 0.14, 10), this.redPipeMat);
+    horizPipe.rotation.z = Math.PI / 2;
+    horizPipe.position.set((linkStartX + linkEndX) / 2, leverY - 0.18, backWallLocalZ - 0.10);
+    areaGroup.add(horizPipe);
+
+    // Vertical drop conduit straight down from lever housing into the steel benchtop
+    const dropPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.25, 10), this.redPipeMat);
+    dropPipe.position.set(leverX, cfg.height + 1.04, backWallLocalZ - 0.10);
+    areaGroup.add(dropPipe);
+  }
+
+  /**
+   * Triggers the Sector 4 wall lever to pull smoothly downward.
+   * @returns {boolean} true if triggered now, false if already pulled
+   */
+  triggerWallLever() {
+    if (this.wallLeverPulled) return false;
+    this.wallLeverPulled = true;
+    if (this.wallLeverArmedLedMat) {
+      this.wallLeverArmedLedMat.emissiveIntensity = 0.15;
+    }
+    if (this.wallLeverEngagedLedMat) {
+      this.wallLeverEngagedLedMat.emissiveIntensity = 2.6;
+    }
+    return true;
+  }
+
+  /**
+   * Checks whether player is close enough to either the wall lever or main switchboard desk to press [E].
+   * @param {THREE.Vector3} playerWorldPos
+   * @returns {boolean}
+   */
+  isNearWallLever(playerWorldPos) {
+    const distLever = Math.hypot(
+      playerWorldPos.x - this.wallLeverWorldPos.x,
+      playerWorldPos.z - this.wallLeverWorldPos.z
+    );
+    const distSwitch = Math.hypot(
+      playerWorldPos.x - this.mainSwitchWorldPos.x,
+      playerWorldPos.z - this.mainSwitchWorldPos.z
+    );
+    return distLever < 3.0 || (distSwitch < 2.25 && playerWorldPos.y >= this.origin.y + 0.5);
   }
 
   _addRailingSegment(parent, x1, baseY, z1, x2, z2, height = 1.05) {
@@ -1407,6 +1707,14 @@ export class Room4Interior {
       post.position.set(0, height / 2, pz);
       railGroup.add(post);
     }
+
+    // Solid invisible guardrail barrier collider on platform edge
+    const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.18, height + 0.35, len + 0.12), this.craneYellowMat);
+    barrier.position.set(0, (height + 0.25) / 2, 0);
+    barrier.visible = false;
+    barrier.userData.isRailingBarrier = true;
+    railGroup.add(barrier);
+    this.colliders.push(barrier);
 
     parent.add(railGroup);
   }
@@ -1643,45 +1951,39 @@ export class Room4Interior {
       this.group.add(bundle);
     }
 
-    // 2. Hanging Sagged & Severed Electrical Wire Bundles (catenary TubeGeometries)
+    // 2. Sagged Electrical Cable Loops (anchored cleanly at BOTH ends inside West & East cable trays at Y = 4.4)
+    const trayOffsetX = W / 2 - 1.45; // 15.95m
     const wireLoops = [
-      // Sagged cables looping between West columns & overhead cable tray
+      // West cable tray sagged loops
       [
-        new THREE.Vector3(-15.9, 4.4, -5.5),
-        new THREE.Vector3(-15.3, 3.2, -3.5),
-        new THREE.Vector3(-15.8, 4.4, -1.5),
+        new THREE.Vector3(-trayOffsetX, 4.4, -5.5),
+        new THREE.Vector3(-trayOffsetX + 0.55, 3.25, -3.5),
+        new THREE.Vector3(-trayOffsetX, 4.4, -1.5),
       ],
       [
-        new THREE.Vector3(-15.9, 4.4, 1.5),
-        new THREE.Vector3(-15.1, 2.9, 3.6),
-        new THREE.Vector3(-15.8, 4.4, 5.5),
+        new THREE.Vector3(-trayOffsetX, 4.4, 1.5),
+        new THREE.Vector3(-trayOffsetX + 0.65, 3.05, 3.6),
+        new THREE.Vector3(-trayOffsetX, 4.4, 5.5),
       ],
-      // Severed hanging cable near South-East control panels (anchored at tray Y = 4.4)
+      // East cable tray sagged loops (no suspended mid-air wire ends)
       [
-        new THREE.Vector3(15.6, 4.4, 3.2),
-        new THREE.Vector3(15.2, 2.8, 3.5),
-        new THREE.Vector3(14.8, 1.65, 3.9),
+        new THREE.Vector3(trayOffsetX, 4.4, -5.2),
+        new THREE.Vector3(trayOffsetX - 0.55, 3.30, -3.3),
+        new THREE.Vector3(trayOffsetX, 4.4, -1.4),
       ],
-      // Hanging cable near North-East booth
       [
-        new THREE.Vector3(11.2, 3.0, -2.0),
-        new THREE.Vector3(11.6, 2.0, -1.4),
-        new THREE.Vector3(11.9, 1.15, -0.8),
+        new THREE.Vector3(trayOffsetX, 4.4, 1.4),
+        new THREE.Vector3(trayOffsetX - 0.50, 3.35, 3.4),
+        new THREE.Vector3(trayOffsetX, 4.4, 5.4),
       ],
     ];
 
     wireLoops.forEach((pts, idx) => {
       const curve = new THREE.CatmullRomCurve3(pts);
       const wireMesh = new THREE.Mesh(new THREE.TubeGeometry(curve, 16, 0.045, 7, false), this.wireMat);
+      wireMesh.name = `Room4CableLoop_${idx}`;
+      wireMesh.userData.endpoints = [pts[0], pts[pts.length - 1]];
       this.group.add(wireMesh);
-
-      if (idx >= 2) {
-        // Exposed copper end on snapped wire
-        const endPt = pts[pts.length - 1];
-        const copper = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.025, 0.16, 6), this.copperTipMat);
-        copper.position.copy(endPt);
-        this.group.add(copper);
-      }
     });
 
     // 3. Fallen Wall/Ceiling Debris & Damaged Drum Clusters tucked near corners/columns (walkways stay clear)
@@ -1895,6 +2197,19 @@ export class Room4Interior {
     }
     for (const crtMat of this.crtMats) {
       crtMat.emissiveIntensity = 1.1 + Math.sin(time * 16.0) * 0.10;
+    }
+
+    // Smooth downward mechanical sweep of the Sector 4 wall lever when triggered
+    if (this.wallLeverPivot) {
+      if (this.wallLeverPulled && this.wallLeverAnimProgress < 1.0) {
+        this.wallLeverAnimProgress = Math.min(1.0, this.wallLeverAnimProgress + delta * 3.2);
+      } else if (this.wallLeverPulled && this.wallLeverAnimProgress >= 1.0) {
+        this.wallLeverEngagedAge += delta;
+      }
+      // Ease-out cubic sweep from -0.78 rad (UP) down to -2.20 rad (DOWN)
+      const t = this.wallLeverAnimProgress;
+      const eased = 1 - Math.pow(1 - t, 3);
+      this.wallLeverPivot.rotation.x = THREE.MathUtils.lerp(-0.78, -2.20, eased);
     }
   }
 }

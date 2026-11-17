@@ -69,7 +69,7 @@ export class TurbineInterior {
 
     // Player return position outside in the facility road/courtyard outside the door
     this.exteriorReturnPos = new THREE.Vector3(-14.2, 6.46, -14.8);
-    this.exteriorReturnYaw = Math.PI / 2;
+    this.exteriorReturnYaw = -Math.PI / 2; // Facing East (+X), away from door towards courtyard
 
     // Exact door coordinates
     this.exteriorDoorPos = new THREE.Vector3(-15.9, 6.4, -14.8);
@@ -1417,6 +1417,24 @@ export class TurbineInterior {
         post.position.set(centerX + sx, postY, postZ);
         stairGroup.add(post);
       }
+
+      // Solid invisible vertical barrier panels along staircase handrails so player cannot clip through or fall off
+      const barrierPanels = 4;
+      const segLenZ = runLen / barrierPanels;
+      for (let b = 0; b < barrierPanels; b++) {
+        const bz = startZ + (b + 0.5) * segLenZ;
+        const stepFloorY = (b / barrierPanels) * riseH;
+        const panelH = 1.45 + (riseH / barrierPanels);
+        const stairRailBarrier = new THREE.Mesh(
+          new THREE.BoxGeometry(0.18, panelH, segLenZ + 0.14),
+          this.craneYellowMat
+        );
+        stairRailBarrier.position.set(centerX + sx, stepFloorY + panelH / 2 - 0.12, bz);
+        stairRailBarrier.visible = false;
+        stairRailBarrier.userData.isRailingBarrier = true;
+        stairGroup.add(stairRailBarrier);
+        this.colliders.push(stairRailBarrier);
+      }
     }
 
     // Glowing amber beacon atop outer stair-entry post so player clearly sees stair entrance
@@ -1472,15 +1490,17 @@ export class TurbineInterior {
 
     // Invisible solid guardrail barrier colliders on outer side & North end of top landing
     // so player stays safely on the landing and steps cleanly through the pedestal gate!
-    const northLandingBarrier = new THREE.Mesh(new THREE.BoxGeometry(stairW + 0.2, 1.15, 0.22), this.craneYellowMat);
+    const northLandingBarrier = new THREE.Mesh(new THREE.BoxGeometry(stairW + 0.2, 1.25, 0.22), this.craneYellowMat);
     northLandingBarrier.position.set(centerX, riseH + 0.55, landingZ + landingDepth / 2 - 0.05);
     northLandingBarrier.visible = false;
+    northLandingBarrier.userData.isRailingBarrier = true;
     stairGroup.add(northLandingBarrier);
     this.colliders.push(northLandingBarrier);
 
-    const outerLandingBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.15, landingDepth + 0.2), this.craneYellowMat);
+    const outerLandingBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.25, landingDepth + 0.2), this.craneYellowMat);
     outerLandingBarrier.position.set(outerX, riseH + 0.55, landingZ);
     outerLandingBarrier.visible = false;
+    outerLandingBarrier.userData.isRailingBarrier = true;
     stairGroup.add(outerLandingBarrier);
     this.colliders.push(outerLandingBarrier);
 
@@ -1531,10 +1551,11 @@ export class TurbineInterior {
       this.group.add(kick);
 
       // Invisible solid barrier collider on guardrail so player uses the stair openings
-      const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.20, 1.1, len), railMat);
+      const barrier = new THREE.Mesh(new THREE.BoxGeometry(0.20, 1.25, len + 0.10), railMat);
       barrier.position.set(cx, Y + 0.55, cz);
       barrier.rotation.y = angle;
       barrier.visible = false;
+      barrier.userData.isRailingBarrier = true;
       this.group.add(barrier);
       this.colliders.push(barrier);
 
@@ -1558,9 +1579,10 @@ export class TurbineInterior {
     addRailSegment(W / 2 - 0.1, gateMaxZ, W / 2 - 0.1, 8.0);
     addRailSegment(W / 2 - 0.1, 12.4, W / 2 - 0.1, 17.8);
 
-    const busZoneBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.1, 4.4), railMat);
+    const busZoneBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.24, 1.25, 4.4), railMat);
     busZoneBarrier.position.set(W / 2 - 0.1, Y + 0.55, 10.2);
     busZoneBarrier.visible = false;
+    busZoneBarrier.userData.isRailingBarrier = true;
     this.group.add(busZoneBarrier);
     this.colliders.push(busZoneBarrier);
 
@@ -2264,6 +2286,13 @@ export class TurbineInterior {
     railMid.position.set(-W / 2 + 2.15, catY + 0.55, 0);
     this.group.add(railMid);
 
+    const westCatwalkBarrier = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.25, L - 6.0), this.craneYellowMat);
+    westCatwalkBarrier.position.set(-W / 2 + 2.15, catY + 0.58, 0);
+    westCatwalkBarrier.visible = false;
+    westCatwalkBarrier.userData.isRailingBarrier = true;
+    this.group.add(westCatwalkBarrier);
+    this.colliders.push(westCatwalkBarrier);
+
     for (let z = -L / 2 + 4.0; z <= L / 2 - 4.0; z += 4.0) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.1, 8), this.craneYellowMat);
       post.position.set(-W / 2 + 2.15, catY + 0.55, z);
@@ -2293,6 +2322,15 @@ export class TurbineInterior {
     const bridgeRailS = new THREE.Mesh(new THREE.BoxGeometry(W - 3.6, 0.06, 0.06), this.craneYellowMat);
     bridgeRailS.position.set(0, catY + 1.05, 18.75);
     this.group.add(bridgeRailS);
+
+    for (const bz of [20.25, 18.75]) {
+      const bridgeBarrier = new THREE.Mesh(new THREE.BoxGeometry(W - 3.6, 1.25, 0.18), this.craneYellowMat);
+      bridgeBarrier.position.set(0, catY + 0.58, bz);
+      bridgeBarrier.visible = false;
+      bridgeBarrier.userData.isRailingBarrier = true;
+      this.group.add(bridgeBarrier);
+      this.colliders.push(bridgeBarrier);
+    }
   }
 
   // =========================================================================
