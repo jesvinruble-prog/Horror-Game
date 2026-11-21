@@ -14,6 +14,8 @@ import { MobileControls } from './MobileControls.js';
 import { CullingSystem } from './CullingSystem.js';
 import { DogCompanion } from './DogCompanion.js';
 import { computeRoom4RadiationIntensity } from './Room4Interior.js';
+import { FuseManager } from './FuseManager.js';
+import { PlayerCharacterModel } from './PlayerCharacterModel.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -201,6 +203,17 @@ class NuclearOpacityGame {
     if (this.dogCompanion.collider && this.mapLoader) {
       this.mapLoader.colliders.push(this.dogCompanion.collider);
     }
+
+    // 7. Electronic Fuse & Inventory Manager (Rooms 1, 2, 3 randomized fuse spawns & flashlight drop/pickup)
+    this.fuseManager = new FuseManager(this.scene, this.camera, this.audioManager);
+
+    // 8. Player Character Model & 1st/3rd Person View Manager
+    this.playerCharacterModel = new PlayerCharacterModel(
+      this.scene,
+      this.camera,
+      this.playerController,
+      { flashlight: this.flashlight, fuseManager: this.fuseManager }
+    );
   }
 
   _initEventListeners() {
@@ -211,8 +224,12 @@ class NuclearOpacityGame {
       this.renderer.setSize(window.innerWidth, window.innerHeight);
     });
 
-    // Blocker Click/Tap-to-Play
+    // Blocker Click/Tap-to-Play (also supports ?autostart=1 for direct boot)
     if (this.blocker) {
+      if (typeof window !== 'undefined' && window.location.search.includes('autostart=1')) {
+        this.blocker.style.display = 'none';
+      }
+
       const handleStart = (e) => {
         if (e && e.type === 'touchstart') e.preventDefault();
         this.audioManager.unlock();
@@ -669,6 +686,22 @@ class NuclearOpacityGame {
 
     const playerPos = this.playerController.position;
 
+    // 0. Check Fuse / Dropped Flashlight Proximity
+    if (this.fuseManager) {
+      const nearby = this.fuseManager.getNearbyInteractable(playerPos);
+      if (nearby) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptText) {
+            this.doorPromptText.textContent = nearby.type === 'fuse' || nearby.type === 'dropped_fuse'
+              ? 'PICK UP FUSE [E]'
+              : 'PICK UP FLASHLIGHT [E]';
+          }
+        }
+        return;
+      }
+    }
+
     if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4 && !this.isInsideRoom2) {
       // 1. Check Dog Proximity (Ritchie)
       if (this.dogCompanion) {
@@ -880,6 +913,17 @@ class NuclearOpacityGame {
   _handleInteraction() {
     if (this.isTransitioning || !this.playerController) return;
     const playerPos = this.playerController.position;
+
+    if (this.fuseManager) {
+      const nearby = this.fuseManager.getNearbyInteractable(playerPos);
+      if (nearby) {
+        const msg = this.fuseManager.interact(playerPos, this.flashlight);
+        if (msg && this.doorPromptText) {
+          this.doorPromptText.textContent = msg;
+        }
+        return;
+      }
+    }
 
     if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4 && !this.isInsideRoom2) {
       if (this.dogCompanion) {
@@ -1359,6 +1403,19 @@ class NuclearOpacityGame {
         isHighRad = false;
       }
 
+      // Add proximity radiation boost from uncollected electronic fuses
+      if (this.fuseManager) {
+        const fuseBoost = this.fuseManager.getProximityRadiationBoost(this.playerController.position).radiationBoost;
+        if (fuseBoost > 0) {
+          cpm += fuseBoost;
+          barPct = Math.min(100, barPct + Math.round(fuseBoost * 0.1));
+          if (fuseBoost > 150) isHighRad = true;
+          if (Math.random() < 0.35) {
+            this.audioManager.playGeigerClick(2.0);
+          }
+        }
+      }
+
       this.cpmText.textContent = `${cpm.toLocaleString()} CPM`;
       this.geigerBar.style.width = `${barPct}%`;
       this.cpmText.classList.toggle('geiger-danger', isHighRad);
@@ -1408,6 +1465,22 @@ class NuclearOpacityGame {
       // 4. Update Map Loader
       if (this.mapLoader) {
         this.mapLoader.update(delta, time);
+      }
+
+      // 4.6. Update Fuse Manager (glowing world fuses)
+      if (this.fuseManager) {
+        this.fuseManager.update(delta, time);
+      }
+
+      // 4.7. Update Player Character Model & Animations (1st / 3rd person)
+      if (this.playerCharacterModel && this.playerController) {
+        this.playerCharacterModel.update(
+          delta,
+          this.playerController.position,
+          this.playerController.yaw,
+          this.playerController.isMoving,
+          this.playerController.keys.sprint && !this.playerController.isExhausted
+        );
       }
 
       // 4.5. Update Dog Companion (AnimationMixer, Nameplate Billboard & Sector Visibility)

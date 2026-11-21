@@ -178,7 +178,26 @@ export class Flashlight {
     return group;
   }
 
+  turnOff() {
+    if (this.isOn) {
+      this.isOn = false;
+      this.audioManager?.playFlashlightClick?.(false);
+      this._updateLightIntensity();
+    }
+  }
+
+  turnOn() {
+    if (!this.isOn && this.battery > 0) {
+      this.isOn = true;
+      this.audioManager?.playFlashlightClick?.(true);
+      this._updateLightIntensity();
+    }
+  }
+
   toggle() {
+    if (window.game?.fuseSystem?.isCarrying) {
+      return;
+    }
     if (this.battery <= 0 && !this.isOn) {
       this.audioManager.playFlashlightClick(false);
       return;

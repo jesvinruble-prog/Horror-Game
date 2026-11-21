@@ -127,6 +127,7 @@ export class PlayerController {
         this.keys.sprint = true;
         break;
       case 'KeyC':
+        if (e.repeat) break;
         // Toggle crouch
         this.isCrouched = !this.isCrouched;
         this.targetEyeHeight = this.isCrouched ? this.CROUCHING_HEIGHT : this.STANDING_HEIGHT;
@@ -134,6 +135,7 @@ export class PlayerController {
         if (crosshair) crosshair.classList.toggle('crouched', this.isCrouched);
         break;
       case 'KeyE':
+        if (e.repeat) break;
         this.keys.interact = true;
         if (this.onInteractPressed) {
           this.onInteractPressed();
