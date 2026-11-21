@@ -195,7 +195,7 @@ export class Flashlight {
   }
 
   toggle() {
-    if (window.game?.fuseSystem?.isCarrying) {
+    if (window.game?.fuseManager?.heldItem === 'fuse' || window.game?.fuseSystem?.isCarrying) {
       return;
     }
     if (this.battery <= 0 && !this.isOn) {
@@ -209,7 +209,7 @@ export class Flashlight {
   }
 
   _updateLightIntensity() {
-    if (!this.isOn || this.battery <= 0) {
+    if (!this.isOn || this.battery <= 0 || window.game?.fuseManager?.heldItem === 'fuse') {
       this.spotLight.intensity = 0;
       this.ambientSpill.intensity = 0;
     } else {
@@ -220,7 +220,8 @@ export class Flashlight {
   }
 
   update(delta, isMoving = false, isSprinting = false) {
-    if (this.isOn && this.battery > 0) {
+    const isDropped = window.game?.fuseManager?.heldItem === 'fuse';
+    if (!isDropped && this.isOn && this.battery > 0) {
       this.battery -= this.BATTERY_DRAIN_RATE * delta;
       if (this.battery <= 0) {
         this.battery = 0;

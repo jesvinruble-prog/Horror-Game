@@ -9,6 +9,7 @@ import {
   stepAnimationWeights,
   computeThirdPersonCameraPosition,
   applyCharacterVertexColors,
+  poseLimbBonesTowardTarget,
 } from './PlayerCharacterModel.js';
 
 const ACTUAL_GLB_CLIP_NAMES = [
@@ -188,4 +189,55 @@ test('applyCharacterVertexColors paints multi-tone outfit & enables vertexColors
   const bootLum = colorAttr.getX(0) + colorAttr.getY(0) + colorAttr.getZ(0);
   const faceLum = colorAttr.getX(3) + colorAttr.getY(3) + colorAttr.getZ(3);
   assert.ok(faceLum > bootLum * 3, 'Face skin must be distinctly brighter than dark boot sole');
+});
+
+test('poseLimbBonesTowardTarget aligns Arm -> ForeArm -> Hand straight toward targetWorldPos', () => {
+  const root = new THREE.Group();
+  const shoulder = new THREE.Object3D();
+  shoulder.position.set(-0.2, 1.4, 0);
+  root.add(shoulder);
+
+  const arm = new THREE.Object3D();
+  arm.position.set(0, 0, 0);
+  shoulder.add(arm);
+
+  const foreArm = new THREE.Object3D();
+  foreArm.position.set(0, 0.25, 0);
+  arm.add(foreArm);
+
+  const hand = new THREE.Object3D();
+  hand.position.set(0, 0.22, 0);
+  foreArm.add(hand);
+
+  const handEnd = new THREE.Object3D();
+  handEnd.position.set(0, 0.15, 0);
+  hand.add(handEnd);
+
+  const target = new THREE.Vector3(-0.1, 1.45, 0.65);
+  poseLimbBonesTowardTarget({
+    armBone: arm,
+    foreArmBone: foreArm,
+    handBone: hand,
+    targetWorldPos: target,
+    inwardHintWorld: new THREE.Vector3(1, 0, 0),
+  });
+
+  root.updateMatrixWorld(true);
+  const pArm = new THREE.Vector3();
+  const pFore = new THREE.Vector3();
+  const pHand = new THREE.Vector3();
+  const pEnd = new THREE.Vector3();
+  arm.getWorldPosition(pArm);
+  foreArm.getWorldPosition(pFore);
+  hand.getWorldPosition(pHand);
+  handEnd.getWorldPosition(pEnd);
+
+  const expectedDir = target.clone().sub(pArm).normalize();
+  const seg1 = pFore.clone().sub(pArm).normalize();
+  const seg2 = pHand.clone().sub(pFore).normalize();
+  const seg3 = pEnd.clone().sub(pHand).normalize();
+
+  assert.ok(seg1.dot(expectedDir) > 0.999, 'Upper arm must point straight at target');
+  assert.ok(seg2.dot(expectedDir) > 0.999, 'Forearm must stay straight collinear with upper arm');
+  assert.ok(seg3.dot(expectedDir) > 0.999, 'Hand must stay straight collinear with forearm');
 });

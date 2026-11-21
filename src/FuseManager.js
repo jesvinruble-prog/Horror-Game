@@ -1,12 +1,171 @@
 /**
  * NUCLEAR OPACITY - ELECTRONIC FUSE & INVENTORY MANAGER
- * Handles randomized fuse spawning in Room 1 (Sector 5), Room 2 (Pump House), and Room 3 (Turbine Hall),
- * radioactive green glowing core, proximity radiation scaling, 2-handed fuse carry viewmodel,
- * and dropping/picking up the POV flashlight when swapping items with [E].
+ * Loads the uploaded 3D models (/models/electronic_fuse.glb and /models/flashlight.glb),
+ * gives the fuse's center glass core (FuseGlass) a glowing radioactive green finish,
+ * renders the uploaded 3D fuse in two hands when carried, and drops the uploaded 3D flashlight
+ * onto the floor when swapping items with [E].
  */
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+
+/**
+ * Scales, centers, and applies material styling to a cloned electronic_fuse.glb scene.
+ * Preserves metallic end caps (FuseCasing) while making the center glass (FuseGlass) glow radioactive green.
+ * @param {THREE.Object3D} model
+ * @param {{ targetLength?: number, isViewmodel?: boolean }} [options]
+ * @returns {THREE.Group}
+ */
+export function styleElectronicFuseModel(model, { targetLength = 0.34, isViewmodel = false } = {}) {
+  const wrapper = new THREE.Group();
+  wrapper.name = isViewmodel ? 'UploadedFuseViewmodelMesh' : 'UploadedFuseWorldMesh';
+
+  // Reset transform before measuring actual world-space bounds (including internal GLTF node transforms)
+  model.position.set(0, 0, 0);
+  model.rotation.set(0, 0, 0);
+  model.scale.set(1, 1, 1);
+  model.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(model);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  const scale = targetLength / maxDim;
+  model.scale.setScalar(scale);
+  model.updateMatrixWorld(true);
+
+  const scaledBox = new THREE.Box3().setFromObject(model);
+  const scaledCenter = new THREE.Vector3();
+  scaledBox.getCenter(scaledCenter);
+  model.position.set(-scaledCenter.x, -scaledCenter.y, -scaledCenter.z);
+
+  model.traverse((child) => {
+    if (!child.isMesh) return;
+    child.castShadow = !isViewmodel;
+    child.receiveShadow = !isViewmodel;
+
+    const meshName = child.name || '';
+    const applyMatStyle = (mat) => {
+      if (!mat) return mat;
+      const cloned = mat.clone();
+      const matName = cloned.name || '';
+      const isGlassCore = /glass|core/i.test(matName) || /glass|core/i.test(meshName);
+
+      if (isGlassCore) {
+        cloned.color = new THREE.Color(0x22c55e);
+        cloned.emissive = new THREE.Color(0x39ff14);
+        cloned.emissiveIntensity = 3.6;
+        cloned.roughness = 0.16;
+        cloned.metalness = 0.12;
+        cloned.transparent = false;
+        cloned.opacity = 1.0;
+      } else {
+        cloned.color = new THREE.Color(0x525d6b);
+        cloned.emissive = new THREE.Color(0x000000);
+        cloned.emissiveIntensity = 0.0;
+        cloned.roughness = 0.30;
+        cloned.metalness = 0.85;
+      }
+      cloned.needsUpdate = true;
+      return cloned;
+    };
+
+    if (Array.isArray(child.material)) {
+      child.material = child.material.map(applyMatStyle);
+    } else if (child.material) {
+      child.material = applyMatStyle(child.material);
+    }
+  });
+
+  // Orient the actual measured longest axis horizontally along X (between both hands in POV, flat in world)
+  if (size.x >= size.y && size.x >= size.z) {
+    wrapper.rotation.set(0, 0, 0);
+  } else if (size.z >= size.x && size.z >= size.y) {
+    wrapper.rotation.set(0, Math.PI / 2, 0);
+  } else {
+    wrapper.rotation.set(0, 0, Math.PI / 2);
+  }
+
+  wrapper.add(model);
+  wrapper.updateMatrixWorld(true);
+  return wrapper;
+}
+
+/**
+ * Scales and grounds a cloned flashlight.glb scene so it lies flush on the floor
+ * with clear metallic/lens silhouette readability on dark surfaces.
+ * @param {THREE.Object3D} model
+ * @param {{ targetLength?: number }} [options]
+ * @returns {THREE.Group}
+ */
+export function styleDroppedFlashlightModel(model, { targetLength = 0.34 } = {}) {
+  const wrapper = new THREE.Group();
+  wrapper.name = 'UploadedDroppedFlashlightMesh';
+
+  model.position.set(0, 0, 0);
+  model.rotation.set(0, 0, 0);
+  model.scale.set(1, 1, 1);
+  model.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(model);
+  const size = new THREE.Vector3();
+  box.getSize(size);
+  const maxDim = Math.max(size.x, size.y, size.z, 0.001);
+  const scale = targetLength / maxDim;
+  model.scale.setScalar(scale);
+
+  // Recompute scaled bounds to center X/Z and place bottom flush at Y = 0
+  model.updateMatrixWorld(true);
+  const scaledBox = new THREE.Box3().setFromObject(model);
+  const scaledCenter = new THREE.Vector3();
+  scaledBox.getCenter(scaledCenter);
+
+  model.position.x = -scaledCenter.x;
+  model.position.z = -scaledCenter.z;
+  model.position.y = -scaledBox.min.y;
+
+  model.traverse((child) => {
+    if (!child.isMesh) return;
+    child.castShadow = true;
+    child.receiveShadow = true;
+
+    const enhanceMaterial = (mat) => {
+      if (!mat) return mat;
+      const cloned = mat.clone();
+      const matName = cloned.name || '';
+      const lum = cloned.color ? (cloned.color.r * 0.299 + cloned.color.g * 0.587 + cloned.color.b * 0.114) : 0;
+
+      if (/02___default|lens|glass|bulb/i.test(matName) || lum > 0.72) {
+        cloned.color = new THREE.Color(0xfff6e5);
+        cloned.emissive = new THREE.Color(0xffe4b8);
+        cloned.emissiveIntensity = 0.45;
+        cloned.roughness = 0.12;
+        cloned.metalness = 0.1;
+      } else if (/03___default|grip|handle/i.test(matName)) {
+        cloned.color = new THREE.Color(0x3a414d);
+        cloned.roughness = 0.46;
+        cloned.metalness = 0.55;
+      } else {
+        // Lift pitch-black [0,0,0] FlashlightMat to anodized gunmetal so specular highlights show silhouette
+        cloned.color = lum < 0.05 ? new THREE.Color(0x282e38) : cloned.color;
+        cloned.roughness = 0.34;
+        cloned.metalness = 0.78;
+      }
+      cloned.needsUpdate = true;
+      return cloned;
+    };
+
+    if (Array.isArray(child.material)) {
+      child.material = child.material.map(enhanceMaterial);
+    } else if (child.material) {
+      child.material = enhanceMaterial(child.material);
+    }
+  });
+
+  wrapper.add(model);
+  wrapper.updateMatrixWorld(true);
+  return wrapper;
+}
 
 export class FuseManager {
   constructor(scene, camera, audioManager) {
@@ -14,9 +173,13 @@ export class FuseManager {
     this.camera = camera;
     this.audioManager = audioManager;
 
-    this.uncollectedFuses = []; // Array of world fuse objects
-    this.droppedFuses = [];     // Array of player-dropped fuses
-    this.droppedFlashlights = []; // Array of dropped flashlights
+    this.uncollectedFuses = [];
+    this.droppedFuses = [];
+    this.droppedFlashlights = [];
+
+    // Cached GLTF templates once loaded
+    this.fuseTemplate = null;
+    this.flashlightTemplate = null;
 
     // Inventory state: 'flashlight' | 'fuse'
     this.heldItem = 'flashlight';
@@ -24,113 +187,229 @@ export class FuseManager {
     // Two-handed fuse carry viewmodel parented to camera
     this.fuseViewmodelGroup = new THREE.Group();
     this.fuseViewmodelGroup.name = 'TwoHandedFuseViewmodel';
-    this.fuseViewmodelGroup.position.set(0.0, -0.28, -0.45);
+    this.fuseViewmodelGroup.position.set(0.0, -0.21, -0.45);
+    this.fuseViewmodelGroup.rotation.set(-0.18, 0, 0);
     this.fuseViewmodelGroup.visible = false;
     this.camera.add(this.fuseViewmodelGroup);
 
+    this.heldFuseMeshSlot = new THREE.Group();
+    this.heldFuseMeshSlot.name = 'HeldFuseMeshSlot';
+    this.fuseViewmodelGroup.add(this.heldFuseMeshSlot);
+
     this._buildFuseViewmodel();
     this._spawnRandomFuses();
+    this._preloadModels();
+  }
+
+  _preloadModels() {
+    if (typeof window === 'undefined') return;
+    const loader = new GLTFLoader();
+
+    // 1. Load uploaded electronic_fuse.glb
+    const fuseUrls = ['/models/electronic_fuse.glb', '/electronic_fuse.glb'];
+    const tryLoadFuse = (idx) => {
+      if (idx >= fuseUrls.length) return;
+      loader.load(
+        fuseUrls[idx],
+        (gltf) => {
+          this.fuseTemplate = gltf.scene;
+          this._upgradeAllFuseMeshes();
+          console.log('Loaded uploaded electronic_fuse.glb for world, dropped, and 2-handed held fuse.');
+        },
+        undefined,
+        () => tryLoadFuse(idx + 1)
+      );
+    };
+    tryLoadFuse(0);
+
+    // 2. Load uploaded flashlight.glb for ground drops
+    const flashUrls = ['/models/flashlight.glb', '/flashlight.glb'];
+    const tryLoadFlashlight = (idx) => {
+      if (idx >= flashUrls.length) return;
+      loader.load(
+        flashUrls[idx],
+        (gltf) => {
+          this.flashlightTemplate = gltf.scene;
+          this._upgradeDroppedFlashlights();
+          console.log('Loaded uploaded flashlight.glb for ground drops.');
+        },
+        undefined,
+        () => tryLoadFlashlight(idx + 1)
+      );
+    };
+    tryLoadFlashlight(0);
+  }
+
+  _upgradeAllFuseMeshes() {
+    if (!this.fuseTemplate) return;
+
+    // Upgrade 2-handed held viewmodel fuse
+    this.heldFuseMeshSlot.clear();
+    const heldModel = styleElectronicFuseModel(this.fuseTemplate.clone(true), {
+      targetLength: 0.30,
+      isViewmodel: true,
+    });
+    this.heldFuseMeshSlot.add(heldModel);
+
+    // Upgrade uncollected world fuses
+    this.uncollectedFuses.forEach((group) => {
+      if (group.userData?.collected) return;
+      const slot = group.userData?.meshSlot;
+      if (slot) {
+        slot.clear();
+        slot.add(
+          styleElectronicFuseModel(this.fuseTemplate.clone(true), {
+            targetLength: 0.34,
+            isViewmodel: false,
+          })
+        );
+      }
+    });
+
+    // Upgrade dropped fuses
+    this.droppedFuses.forEach((item) => {
+      const slot = item.mesh?.userData?.meshSlot;
+      if (slot) {
+        slot.clear();
+        slot.add(
+          styleElectronicFuseModel(this.fuseTemplate.clone(true), {
+            targetLength: 0.32,
+            isViewmodel: false,
+          })
+        );
+      }
+    });
+  }
+
+  _upgradeDroppedFlashlights() {
+    if (!this.flashlightTemplate) return;
+    this.droppedFlashlights.forEach((item) => {
+      const slot = item.mesh?.userData?.meshSlot;
+      if (slot) {
+        slot.clear();
+        slot.add(
+          styleDroppedFlashlightModel(this.flashlightTemplate.clone(true), {
+            targetLength: 0.34,
+          })
+        );
+      }
+    });
   }
 
   /**
-   * Creates a procedural or GLTF electronic fuse with a glowing radioactive green center.
-   * @param {boolean} isViewmodel - True if for hands, false for world object
+   * Creates an electronic fuse root group using the uploaded electronic_fuse.glb if loaded
+   * (or a temporary fallback inside meshSlot that auto-upgrades when GLB load completes).
+   * @param {boolean} isViewmodel
    * @returns {THREE.Group}
    */
   createFuseMesh(isViewmodel = false) {
     const group = new THREE.Group();
     group.name = isViewmodel ? 'FuseViewmodel' : 'WorldFuseObject';
 
-    const bodyMat = new THREE.MeshStandardMaterial({
-      color: 0x1f242c,
-      roughness: 0.35,
-      metalness: 0.85,
-    });
+    const meshSlot = new THREE.Group();
+    meshSlot.name = 'FuseMeshSlot';
+    group.add(meshSlot);
+    group.userData.meshSlot = meshSlot;
 
-    const brassMat = new THREE.MeshStandardMaterial({
-      color: 0xb8862d,
-      roughness: 0.28,
-      metalness: 0.85,
-    });
+    if (this.fuseTemplate) {
+      meshSlot.add(
+        styleElectronicFuseModel(this.fuseTemplate.clone(true), {
+          targetLength: isViewmodel ? 0.30 : 0.34,
+          isViewmodel,
+        })
+      );
+    } else {
+      meshSlot.add(this._createFallbackFusePlaceholder(isViewmodel));
+    }
 
-    // Radioactive green core material with high emissive glow (0x39ff14)
-    const radioactiveGreenMat = new THREE.MeshStandardMaterial({
-      color: 0x113311,
-      emissive: 0x39ff14,
-      emissiveIntensity: 3.5,
-      roughness: 0.2,
-      metalness: 0.1,
-    });
-
-    const scaleFactor = isViewmodel ? 1.0 : 0.85;
-
-    // Outer cylindrical housing
-    const bodyGeo = new THREE.CylinderGeometry(0.035 * scaleFactor, 0.035 * scaleFactor, 0.16 * scaleFactor, 16);
-    const body = new THREE.Mesh(bodyGeo, bodyMat);
-    body.castShadow = !isViewmodel;
-    group.add(body);
-
-    // Glowing radioactive green center band
-    const coreGeo = new THREE.CylinderGeometry(0.037 * scaleFactor, 0.037 * scaleFactor, 0.05 * scaleFactor, 16);
-    const core = new THREE.Mesh(coreGeo, radioactiveGreenMat);
-    core.name = 'RadioactiveCore';
-    group.add(core);
-
-    // Brass terminal caps on both ends
-    const capGeo = new THREE.CylinderGeometry(0.032 * scaleFactor, 0.032 * scaleFactor, 0.03 * scaleFactor, 16);
-    const topCap = new THREE.Mesh(capGeo, brassMat);
-    topCap.position.y = 0.08 * scaleFactor;
-    group.add(topCap);
-
-    const btmCap = new THREE.Mesh(capGeo, brassMat);
-    btmCap.position.y = -0.08 * scaleFactor;
-    group.add(btmCap);
-
-    // Point light for radioactive glow aura on world fuses
     if (!isViewmodel) {
-      const glowLight = new THREE.PointLight(0x39ff14, 0.8, 3.0);
-      glowLight.position.set(0, 0, 0);
+      const glowLight = new THREE.PointLight(0x39ff14, 1.1, 3.5);
+      glowLight.position.set(0, 0.08, 0);
       group.add(glowLight);
     }
 
     return group;
   }
 
+  _createFallbackFusePlaceholder(isViewmodel = false) {
+    const group = new THREE.Group();
+    const scaleFactor = isViewmodel ? 1.0 : 0.85;
+
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0x4b5563,
+      roughness: 0.35,
+      metalness: 0.85,
+    });
+    const radioactiveGreenMat = new THREE.MeshStandardMaterial({
+      color: 0x22c55e,
+      emissive: 0x39ff14,
+      emissiveIntensity: 3.5,
+      roughness: 0.2,
+      metalness: 0.1,
+    });
+
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.03 * scaleFactor, 0.03 * scaleFactor, 0.16 * scaleFactor, 16),
+      radioactiveGreenMat
+    );
+    if (isViewmodel) core.rotation.z = Math.PI / 2;
+    else core.rotation.x = Math.PI / 2;
+    group.add(core);
+
+    const capGeo = new THREE.CylinderGeometry(0.036 * scaleFactor, 0.036 * scaleFactor, 0.035 * scaleFactor, 16);
+    const leftCap = new THREE.Mesh(capGeo, bodyMat);
+    const rightCap = new THREE.Mesh(capGeo, bodyMat);
+    if (isViewmodel) {
+      leftCap.rotation.z = Math.PI / 2;
+      rightCap.rotation.z = Math.PI / 2;
+      leftCap.position.x = -0.095 * scaleFactor;
+      rightCap.position.x = 0.095 * scaleFactor;
+    } else {
+      leftCap.rotation.x = Math.PI / 2;
+      rightCap.rotation.x = Math.PI / 2;
+      leftCap.position.z = -0.095 * scaleFactor;
+      rightCap.position.z = 0.095 * scaleFactor;
+    }
+    group.add(leftCap, rightCap);
+    return group;
+  }
+
   _buildFuseViewmodel() {
-    // Two-handed carry pose: horizontal fuse held in both hands in front of chest/pov
-    const fuseMesh = this.createFuseMesh(true);
-    fuseMesh.rotation.z = Math.PI / 2; // Horizontal two-handed carry
-    this.fuseViewmodelGroup.add(fuseMesh);
+    // Populate center fuse slot exclusively with uploaded electronic_fuse.glb (no extra procedural hands/arms)
+    if (this.fuseTemplate) {
+      this.heldFuseMeshSlot.add(
+        styleElectronicFuseModel(this.fuseTemplate.clone(true), {
+          targetLength: 0.30,
+          isViewmodel: true,
+        })
+      );
+    } else {
+      this.heldFuseMeshSlot.add(this._createFallbackFusePlaceholder(true));
+    }
 
-    // Add subtle hands / gloves holding the sides
-    const gloveMat = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.8 });
-    const leftHand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.09), gloveMat);
-    leftHand.position.set(-0.09, 0, 0);
-    this.fuseViewmodelGroup.add(leftHand);
-
-    const rightHand = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.07, 0.09), gloveMat);
-    rightHand.position.set(0.09, 0, 0);
-    this.fuseViewmodelGroup.add(rightHand);
+    // Subtle radioactive green light from the carried fuse core (no extra geometry)
+    const handGlow = new THREE.PointLight(0x39ff14, 0.55, 1.0, 2.0);
+    handGlow.position.set(0, 0.045, 0.025);
+    this.fuseViewmodelGroup.add(handGlow);
   }
 
   _spawnRandomFuses() {
-    // Define randomized candidate positions for Room 1 (Sector 5), Room 2 (Pump House), Room 3 (Turbine Hall)
     const room1Candidates = [
-      new THREE.Vector3(404.5, 30.2, 396.0), // Table / shelf
-      new THREE.Vector3(402.0, 30.1, 393.5), // Ground near barrels
-      new THREE.Vector3(398.5, 30.1, 405.0), // Aisle
+      new THREE.Vector3(404.5, 30.2, 396.0),
+      new THREE.Vector3(402.0, 30.1, 393.5),
+      new THREE.Vector3(398.5, 30.1, 405.0),
     ];
 
     const room2Candidates = [
-      new THREE.Vector3(1000.0, 30.2, 400.5), // Trench center / Fuse 3 spot
-      new THREE.Vector3(992.8, 31.8, 395.8),  // Catwalk / pump skid
-      new THREE.Vector3(1005.2, 30.1, 394.0), // Corner floor
+      new THREE.Vector3(1000.0, 30.2, 400.5),
+      new THREE.Vector3(992.8, 31.8, 395.8),
+      new THREE.Vector3(1005.2, 30.1, 394.0),
     ];
 
     const room3Candidates = [
-      new THREE.Vector3(700.0, 31.8, 392.0), // Operating pedestal
-      new THREE.Vector3(700.5, 30.1, 418.0), // North generator hall
-      new THREE.Vector3(708.2, 31.8, 405.0), // Control desk
+      new THREE.Vector3(700.0, 31.8, 392.0),
+      new THREE.Vector3(700.5, 30.1, 418.0),
+      new THREE.Vector3(708.2, 31.8, 405.0),
     ];
 
     const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
@@ -145,9 +424,11 @@ export class FuseManager {
       const fuseObj = this.createFuseMesh(false);
       fuseObj.position.copy(spot.pos);
       fuseObj.userData = {
+        ...fuseObj.userData,
         id: `fuse_${idx + 1}`,
         room: spot.room,
         collected: false,
+        baseY: spot.pos.y,
       };
       this.scene.add(fuseObj);
       this.uncollectedFuses.push(fuseObj);
@@ -155,25 +436,17 @@ export class FuseManager {
     });
   }
 
-  /**
-   * Checks distance from player to uncollected fuses and returns max radiation increase.
-   * @param {THREE.Vector3} playerPos
-   * @returns {{ nearestDist: number, radiationBoost: number }}
-   */
   getProximityRadiationBoost(playerPos) {
     let nearestDist = 999;
     this.uncollectedFuses.forEach((f) => {
       if (!f.userData.collected) {
         const d = playerPos.distanceTo(f.position);
-        if (d < nearestDist) {
-          nearestDist = d;
-        }
+        if (d < nearestDist) nearestDist = d;
       }
     });
 
     if (nearestDist < 8.0) {
-      // Closer you get, higher the CPM boost (up to +750 CPM at < 1.0m)
-      const intensity = Math.max(0, 1.0 - (nearestDist / 8.0));
+      const intensity = Math.max(0, 1.0 - nearestDist / 8.0);
       return {
         nearestDist,
         radiationBoost: Math.round(intensity * 750),
@@ -182,16 +455,10 @@ export class FuseManager {
     return { nearestDist, radiationBoost: 0 };
   }
 
-  /**
-   * Checks if player is near any interactable uncollected fuse or dropped flashlight.
-   * @param {THREE.Vector3} playerPos
-   * @returns {{ type: string, target: any, dist: number } | null}
-   */
   getNearbyInteractable(playerPos) {
     let closest = null;
     let minDist = 2.6;
 
-    // 1. Check uncollected world fuses
     this.uncollectedFuses.forEach((f) => {
       if (!f.userData.collected) {
         const d = playerPos.distanceTo(f.position);
@@ -202,7 +469,6 @@ export class FuseManager {
       }
     });
 
-    // 2. Check dropped flashlights on the ground
     this.droppedFlashlights.forEach((df) => {
       const d = playerPos.distanceTo(df.position);
       if (d < minDist) {
@@ -211,7 +477,6 @@ export class FuseManager {
       }
     });
 
-    // 3. Check dropped fuses on the ground
     this.droppedFuses.forEach((dfuse) => {
       const d = playerPos.distanceTo(dfuse.position);
       if (d < minDist) {
@@ -223,111 +488,133 @@ export class FuseManager {
     return closest;
   }
 
-  /**
-   * Performs the interaction action (pickup/drop swapping between flashlight and fuse).
-   * @param {THREE.Vector3} playerPos
-   * @param {Flashlight} flashlightSystem
-   * @returns {string} Action description message
-   */
   interact(playerPos, flashlightSystem) {
     const nearby = this.getNearbyInteractable(playerPos);
     if (!nearby) return null;
 
     if (nearby.type === 'fuse') {
-      // Pick up uncollected fuse
+      if (this.heldItem !== 'flashlight') {
+        return 'HANDS FULL // PICK UP FLASHLIGHT [E] TO DROP FUSE';
+      }
       const fuse = nearby.target;
       fuse.userData.collected = true;
       fuse.visible = false;
       this.scene.remove(fuse);
 
-      // If holding flashlight, drop flashlight to the ground
-      if (this.heldItem === 'flashlight') {
-        this.heldItem = 'fuse';
+      this.heldItem = 'fuse';
+      if (flashlightSystem) {
         flashlightSystem.viewmodelGroup.visible = false;
         flashlightSystem.spotLight.intensity = 0;
         flashlightSystem.ambientSpill.intensity = 0;
-        this.fuseViewmodelGroup.visible = true;
-
-        // Spawn dropped flashlight mesh at player's feet
-        const flashlightGroundMesh = this._createDroppedFlashlightMesh();
-        flashlightGroundMesh.position.copy(playerPos).add(new THREE.Vector3(0, 0.08, 0));
-        this.scene.add(flashlightGroundMesh);
-        this.droppedFlashlights.push({
-          mesh: flashlightGroundMesh,
-          position: flashlightGroundMesh.position.clone(),
-        });
-
-        this.audioManager?.playFlashlightClick(false);
-        console.log('Picked up electronic fuse! POV Flashlight dropped on ground.');
-        return 'PICKED UP FUSE // FLASHLIGHT DROPPED';
       }
+      this.fuseViewmodelGroup.visible = true;
+
+      const flashlightGroundMesh = this._createDroppedFlashlightMesh(flashlightSystem);
+      flashlightGroundMesh.position.set(playerPos.x, playerPos.y + 0.005, playerPos.z);
+      flashlightGroundMesh.rotation.y = Math.random() * Math.PI * 2;
+      this.scene.add(flashlightGroundMesh);
+      this.droppedFlashlights.push({
+        mesh: flashlightGroundMesh,
+        position: flashlightGroundMesh.position.clone(),
+      });
+
+      this.audioManager?.playFlashlightClick?.(false);
+      return 'PICKED UP FUSE // FLASHLIGHT DROPPED';
     } else if (nearby.type === 'flashlight') {
-      // Pick up dropped flashlight, drop current fuse
       const df = nearby.target;
       this.scene.remove(df.mesh);
       this.droppedFlashlights = this.droppedFlashlights.filter((item) => item !== df);
 
+      const wasHoldingFuse = this.heldItem === 'fuse';
       this.heldItem = 'flashlight';
       this.fuseViewmodelGroup.visible = false;
-      flashlightSystem.viewmodelGroup.visible = true;
-      flashlightSystem._updateLightIntensity();
+      if (flashlightSystem) {
+        flashlightSystem.viewmodelGroup.visible = true;
+        flashlightSystem._updateLightIntensity?.();
+      }
 
-      // Drop currently held fuse onto ground at player's feet
-      const droppedFuseMesh = this.createFuseMesh(false);
-      droppedFuseMesh.position.copy(playerPos).add(new THREE.Vector3(0, 0.08, 0));
-      this.scene.add(droppedFuseMesh);
-      this.droppedFuses.push({
-        mesh: droppedFuseMesh,
-        position: droppedFuseMesh.position.clone(),
-      });
+      if (wasHoldingFuse) {
+        const droppedFuseMesh = this.createFuseMesh(false);
+        droppedFuseMesh.position.set(playerPos.x, playerPos.y + 0.045, playerPos.z);
+        this.scene.add(droppedFuseMesh);
+        this.droppedFuses.push({
+          mesh: droppedFuseMesh,
+          position: droppedFuseMesh.position.clone(),
+        });
+      }
 
-      this.audioManager?.playFlashlightClick(true);
-      console.log('Picked up flashlight! Fuse placed on ground.');
+      this.audioManager?.playFlashlightClick?.(true);
       return 'PICKED UP FLASHLIGHT // FUSE PLACED ON GROUND';
     } else if (nearby.type === 'dropped_fuse') {
-      // Pick up dropped fuse from ground
+      if (this.heldItem !== 'flashlight') {
+        return 'HANDS FULL // PICK UP FLASHLIGHT [E] TO DROP FUSE';
+      }
       const dfuse = nearby.target;
       this.scene.remove(dfuse.mesh);
       this.droppedFuses = this.droppedFuses.filter((item) => item !== dfuse);
 
-      if (this.heldItem === 'flashlight') {
-        this.heldItem = 'fuse';
+      this.heldItem = 'fuse';
+      if (flashlightSystem) {
         flashlightSystem.viewmodelGroup.visible = false;
         flashlightSystem.spotLight.intensity = 0;
         flashlightSystem.ambientSpill.intensity = 0;
-        this.fuseViewmodelGroup.visible = true;
-
-        const flashlightGroundMesh = this._createDroppedFlashlightMesh();
-        flashlightGroundMesh.position.copy(playerPos).add(new THREE.Vector3(0, 0.08, 0));
-        this.scene.add(flashlightGroundMesh);
-        this.droppedFlashlights.push({
-          mesh: flashlightGroundMesh,
-          position: flashlightGroundMesh.position.clone(),
-        });
-
-        console.log('Picked up dropped fuse!');
-        return 'PICKED UP FUSE';
       }
+      this.fuseViewmodelGroup.visible = true;
+
+      const flashlightGroundMesh = this._createDroppedFlashlightMesh(flashlightSystem);
+      flashlightGroundMesh.position.set(playerPos.x, playerPos.y + 0.005, playerPos.z);
+      flashlightGroundMesh.rotation.y = Math.random() * Math.PI * 2;
+      this.scene.add(flashlightGroundMesh);
+      this.droppedFlashlights.push({
+        mesh: flashlightGroundMesh,
+        position: flashlightGroundMesh.position.clone(),
+      });
+
+      this.audioManager?.playFlashlightClick?.(false);
+      return 'PICKED UP FUSE';
     }
 
     return null;
   }
 
-  _createDroppedFlashlightMesh() {
+  _createDroppedFlashlightMesh(flashlightSystem = null) {
     const group = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1f2328, roughness: 0.4, metalness: 0.8 });
-    const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.22, 12), bodyMat);
-    cylinder.rotation.z = Math.PI / 2; // Lying flat on ground
-    group.add(cylinder);
+    group.name = 'DroppedFlashlightRoot';
+
+    const meshSlot = new THREE.Group();
+    meshSlot.name = 'DroppedFlashlightMeshSlot';
+    group.add(meshSlot);
+    group.userData.meshSlot = meshSlot;
+
+    const sourceModel = this.flashlightTemplate || flashlightSystem?.modelMesh;
+    if (sourceModel) {
+      meshSlot.add(
+        styleDroppedFlashlightModel(sourceModel.clone(true), {
+          targetLength: 0.34,
+        })
+      );
+    } else {
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x282e38, roughness: 0.38, metalness: 0.78 });
+      const cylinder = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.28, 12), bodyMat);
+      cylinder.rotation.x = Math.PI / 2;
+      cylinder.position.y = 0.025;
+      meshSlot.add(cylinder);
+    }
+
+    // Subtle localized floor glint so player can clearly locate their dropped 3D flashlight in dark rooms
+    const glint = new THREE.PointLight(0xffeedd, 0.85, 2.4, 1.8);
+    glint.position.set(0, 0.16, 0.06);
+    group.add(glint);
+
     return group;
   }
 
   update(delta, time) {
-    // Gentle floating or pulsing animation on uncollected world fuses
     this.uncollectedFuses.forEach((f, idx) => {
       if (!f.userData.collected) {
         f.rotation.y += delta * 1.2;
-        f.position.y += Math.sin(time * 3.0 + idx) * 0.0012;
+        const baseY = f.userData.baseY ?? f.position.y;
+        f.position.y = baseY + Math.sin(time * 2.5 + idx) * 0.035;
       }
     });
   }

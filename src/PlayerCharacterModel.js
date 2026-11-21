@@ -10,6 +10,7 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { styleElectronicFuseModel, styleDroppedFlashlightModel } from './FuseManager.js';
 
 export const LOCOMOTION_CLIP_CANDIDATES = {
   idle: ['Armature|IDLE BASIC', 'IDLE BASIC'],
@@ -283,6 +284,66 @@ export function computeThirdPersonCameraPosition({
 }
 
 /**
+ * Orients a single Mixamo arm bone so its local +Y axis points along `dirWorld`
+ * and its local +Z axis aligns with `inwardHintWorld` (natural palm-inward roll).
+ * @param {THREE.Object3D} bone
+ * @param {THREE.Vector3} dirWorld
+ * @param {THREE.Vector3} inwardHintWorld
+ */
+export function aimMixamoArmBone(bone, dirWorld, inwardHintWorld) {
+  if (!bone || !bone.parent) return;
+  const y = dirWorld.clone().normalize();
+  const x = new THREE.Vector3().crossVectors(y, inwardHintWorld);
+  if (x.lengthSq() < 1e-6) {
+    x.set(0, 1, 0).cross(y);
+  }
+  x.normalize();
+  const z = new THREE.Vector3().crossVectors(x, y).normalize();
+
+  const basis = new THREE.Matrix4().makeBasis(x, y, z);
+  const desiredWorldQuat = new THREE.Quaternion().setFromRotationMatrix(basis);
+
+  bone.parent.updateMatrixWorld(true);
+  const parentWorldQuat = new THREE.Quaternion();
+  bone.parent.getWorldQuaternion(parentWorldQuat);
+
+  bone.quaternion.copy(parentWorldQuat).invert().multiply(desiredWorldQuat);
+  bone.updateMatrixWorld(true);
+}
+
+/**
+ * Poses an Arm -> ForeArm -> Hand chain cleanly in a straight line from the shoulder
+ * toward `targetWorldPos`.
+ * @param {object} params
+ * @param {THREE.Object3D|null} params.armBone
+ * @param {THREE.Object3D|null} params.foreArmBone
+ * @param {THREE.Object3D|null} params.handBone
+ * @param {THREE.Vector3} params.targetWorldPos
+ * @param {THREE.Vector3} params.inwardHintWorld
+ */
+export function poseLimbBonesTowardTarget({
+  armBone,
+  foreArmBone,
+  handBone,
+  targetWorldPos,
+  inwardHintWorld,
+}) {
+  if (!armBone || !targetWorldPos) return null;
+  armBone.updateMatrixWorld(true);
+  const shoulderWorld = new THREE.Vector3();
+  armBone.getWorldPosition(shoulderWorld);
+
+  const dirWorld = new THREE.Vector3().subVectors(targetWorldPos, shoulderWorld);
+  if (dirWorld.lengthSq() < 1e-6) return null;
+  dirWorld.normalize();
+
+  aimMixamoArmBone(armBone, dirWorld, inwardHintWorld);
+  if (foreArmBone) aimMixamoArmBone(foreArmBone, dirWorld, inwardHintWorld);
+  if (handBone) aimMixamoArmBone(handBone, dirWorld, inwardHintWorld);
+  return dirWorld;
+}
+
+/**
  * Paints rich, readable tactical reactor-technician colors onto a single-material SkinnedMesh
  * using bone skin weights (`skinIndex` / `skinWeight`) and bind-pose vertex coordinates.
  * @param {THREE.SkinnedMesh} skinnedMesh
@@ -467,6 +528,24 @@ export class PlayerCharacterModel {
     this.viewMode = 'first';
     this.eyeHeight = 1.62;
 
+    // Character bone references & held-item attachments on the actual 3D character arms
+    this.bones = {
+      neck: null,
+      head: null,
+      leftArm: null,
+      leftForeArm: null,
+      leftHand: null,
+      leftHandEnd: null,
+      rightArm: null,
+      rightForeArm: null,
+      rightHand: null,
+      rightHandEnd: null,
+    };
+    this.characterHeldFlashlight = null;
+    this.characterHeldFuse = null;
+    this._attachedFlashlightGlb = false;
+    this._attachedFuseGlb = false;
+
     // 3rd-person orbit camera state
     this.thirdPersonDist = 2.95;
     this._tpCamPos = new THREE.Vector3();
@@ -536,15 +615,32 @@ export class PlayerCharacterModel {
 
   _syncViewmodelVisibility() {
     const isFirst = this.viewMode === 'first';
+    const hasRiggedChar = Boolean(this.modelLoaded && this.characterModel && this.bones?.rightHand);
+    const holdingFuse = this.fuseManager?.heldItem === 'fuse';
+
     if (this.characterModel) {
-      this.characterModel.visible = !isFirst;
+      // Keep the real 3D character arms/body visible in BOTH 1st and 3rd person when rigged model is loaded
+      this.characterModel.visible = hasRiggedChar ? true : !isFirst;
+      this.characterModel.traverse((child) => {
+        if (child.isMesh) {
+          child.castShadow = !isFirst;
+        }
+      });
     }
+
+    // Hide floating camera-space duplicate meshes when the rigged character holds the 3D items directly
     if (this.flashlight?.modelMesh) {
-      this.flashlight.modelMesh.visible = isFirst;
+      this.flashlight.modelMesh.visible = !hasRiggedChar && isFirst;
     }
     if (this.fuseManager?.fuseViewmodelGroup) {
-      this.fuseManager.fuseViewmodelGroup.visible =
-        isFirst && this.fuseManager.heldItem === 'fuse';
+      this.fuseManager.fuseViewmodelGroup.visible = !hasRiggedChar && isFirst && holdingFuse;
+    }
+
+    if (this.characterHeldFlashlight) {
+      this.characterHeldFlashlight.visible = hasRiggedChar && !holdingFuse;
+    }
+    if (this.characterHeldFuse) {
+      this.characterHeldFuse.visible = hasRiggedChar && holdingFuse;
     }
   }
 
@@ -619,6 +715,8 @@ export class PlayerCharacterModel {
 
     this.group.add(model);
     this.characterModel = model;
+    this._cacheRigBones(model);
+    this._ensureHeldItemAttachments();
 
     // 3. Exact AnimationClip setup & Hips-only root-motion stripping
     const clips = gltf.animations || [];
@@ -665,8 +763,85 @@ export class PlayerCharacterModel {
 
     // 4. Calibrate PlayerController standing/crouching eye height from scaled Head bones
     this._calibrateEyeLevel(model);
-    this._syncViewmodelVisibility();
     this.modelLoaded = true;
+    this._syncViewmodelVisibility();
+  }
+
+  _cacheRigBones(model) {
+    model.traverse((node) => {
+      const n = node.name || '';
+      if (!this.bones.neck && /Neck_05/i.test(n)) this.bones.neck = node;
+      if (!this.bones.head && /Head_06/i.test(n)) this.bones.head = node;
+      if (!this.bones.leftArm && /LeftArm/i.test(n)) this.bones.leftArm = node;
+      if (!this.bones.leftForeArm && /LeftForeArm/i.test(n)) this.bones.leftForeArm = node;
+      if (!this.bones.leftHand && /LeftHand_0/i.test(n)) this.bones.leftHand = node;
+      if (!this.bones.leftHandEnd && /LeftHand_end/i.test(n)) this.bones.leftHandEnd = node;
+      if (!this.bones.rightArm && /RightArm/i.test(n)) this.bones.rightArm = node;
+      if (!this.bones.rightForeArm && /RightForeArm/i.test(n)) this.bones.rightForeArm = node;
+      if (!this.bones.rightHand && /RightHand_0/i.test(n)) this.bones.rightHand = node;
+      if (!this.bones.rightHandEnd && /RightHand_end/i.test(n)) this.bones.rightHandEnd = node;
+    });
+  }
+
+  _ensureHeldItemAttachments() {
+    if (!this.characterModel) return;
+
+    // 1. Attach uploaded 3D flashlight.glb to character's RightHand bone
+    if (!this._attachedFlashlightGlb && this.bones.rightHand) {
+      const flashSource = this.fuseManager?.flashlightTemplate || this.flashlight?.modelMesh;
+      if (flashSource) {
+        if (!this.characterHeldFlashlight) {
+          this.characterHeldFlashlight = new THREE.Group();
+          this.characterHeldFlashlight.name = 'CharacterHandHeldFlashlight';
+          this.bones.rightHand.add(this.characterHeldFlashlight);
+        }
+        this.characterHeldFlashlight.clear();
+
+        const invCharScale = 1 / Math.max(0.01, this.characterModel.scale.x || 0.645);
+        const styledFlash = styleDroppedFlashlightModel(flashSource.clone(true), {
+          targetLength: 0.29 * invCharScale,
+        });
+        // Rotate so lens (-Z) points straight along RightHand +Y (forward out of the straight arm)
+        styledFlash.rotation.set(Math.PI / 2, 0, 0);
+        styledFlash.position.set(0.012, 0.095, 0.018);
+        styledFlash.traverse((c) => {
+          if (c.isMesh) {
+            c.castShadow = false;
+            c.receiveShadow = false;
+          }
+        });
+        this.characterHeldFlashlight.add(styledFlash);
+        this._attachedFlashlightGlb = true;
+      }
+    }
+
+    // 2. Attach uploaded 3D electronic_fuse.glb to character group (positioned between both hands)
+    if (!this._attachedFuseGlb && this.fuseManager?.fuseTemplate) {
+      if (!this.characterHeldFuse) {
+        this.characterHeldFuse = new THREE.Group();
+        this.characterHeldFuse.name = 'CharacterTwoHandHeldFuse';
+        this.group.add(this.characterHeldFuse);
+      }
+      this.characterHeldFuse.clear();
+
+      const styledFuse = styleElectronicFuseModel(this.fuseManager.fuseTemplate.clone(true), {
+        targetLength: 0.27,
+        isViewmodel: true,
+      });
+      styledFuse.traverse((c) => {
+        if (c.isMesh) {
+          c.castShadow = false;
+          c.receiveShadow = false;
+        }
+      });
+      this.characterHeldFuse.add(styledFuse);
+
+      const coreGlow = new THREE.PointLight(0x39ff14, 0.65, 1.1, 2.0);
+      coreGlow.position.set(0, 0.03, 0);
+      this.characterHeldFuse.add(coreGlow);
+
+      this._attachedFuseGlb = true;
+    }
   }
 
   _calibrateEyeLevel(model) {
@@ -758,6 +933,8 @@ export class PlayerCharacterModel {
     const isDiagonal = isMoving && Math.abs(moveZ) > 0.35 && Math.abs(moveX) > 0.35;
     const isPureStrafe = isMoving && strafeDir !== 0 && !isDiagonal;
 
+    const isFirst = this.viewMode === 'first';
+
     // 1. Update world position & smooth directional strafe lean
     this.group.position.copy(playerPos);
     const targetBodyOffsetYaw =
@@ -770,7 +947,14 @@ export class PlayerCharacterModel {
       10,
       dt
     );
-    this.group.rotation.y = playerYaw + Math.PI + this.currentBodyOffsetYaw;
+    // Keep body aligned directly with look yaw in 1st person so straight arms stay centered
+    const effectiveOffsetYaw = isFirst ? 0.0 : this.currentBodyOffsetYaw;
+    this.group.rotation.y = playerYaw + Math.PI + effectiveOffsetYaw;
+
+    // Offset body slightly behind eye plane in 1st person so collar/chest never clip near plane
+    if (this.characterModel && this.modelLoaded) {
+      this.characterModel.position.z = isFirst ? -0.13 : 0.0;
+    }
 
     // 2. Smooth speed ramping so idle -> walk/strafe -> jog -> run accelerates & decelerates seamlessly
     const desiredSpeedRatio = !isMoving ? 0.0 : isSprinting && !isCrouched ? 1.0 : 0.42;
@@ -808,6 +992,20 @@ export class PlayerCharacterModel {
 
       this.mixer.update(dt);
     }
+
+    // Attach uploaded 3D flashlight / fuse models to character bones as soon as GLBs finish loading
+    this._ensureHeldItemAttachments();
+
+    // Hide head & neck in 1st person AFTER mixer.update so animation scale tracks cannot restore it
+    if (this.bones.neck) {
+      this.bones.neck.scale.setScalar(isFirst ? 0.0001 : 1.0);
+    }
+    if (this.bones.head) {
+      this.bones.head.scale.setScalar(isFirst ? 0.0001 : 1.0);
+    }
+
+    // Pose straight character arm(s) AFTER mixer.update: 1 arm for flashlight, 2 arms for fuse
+    this._applyHeldItemArmPose(pitch, isFirst);
 
     this._syncBodyDebugAttributes();
     this._syncViewmodelVisibility();
@@ -860,6 +1058,144 @@ export class PlayerCharacterModel {
 
       this.camera.position.copy(this._tpCamPos);
       this.camera.lookAt(pivotPos);
+    }
+  }
+
+  _applyHeldItemArmPose(pitch, isFirst) {
+    if (!this.modelLoaded || !this.bones.rightArm || !this.bones.leftArm) return;
+
+    this.group.updateMatrixWorld(true);
+    const holdingFuse = this.fuseManager?.heldItem === 'fuse';
+
+    const charForward = new THREE.Vector3(0, 0, 1).applyQuaternion(this.group.quaternion).normalize();
+    const charLeft = new THREE.Vector3(1, 0, 0).applyQuaternion(this.group.quaternion).normalize();
+    const charRight = charLeft.clone().negate();
+    const charUp = new THREE.Vector3(0, 1, 0);
+
+    // Inward palm-normal hints (Left arm Z points toward -X_char = charRight; Right arm Z points toward +X_char = charLeft)
+    const leftInwardHint = charRight;
+    const rightInwardHint = charLeft;
+
+    let camForward;
+    let camRight;
+    let camUp;
+    let camPos;
+
+    if (isFirst && this.camera) {
+      this.camera.updateMatrixWorld(true);
+      camPos = this.camera.position.clone();
+      camForward = new THREE.Vector3(0, 0, -1).applyQuaternion(this.camera.quaternion).normalize();
+      camRight = new THREE.Vector3(1, 0, 0).applyQuaternion(this.camera.quaternion).normalize();
+      camUp = new THREE.Vector3(0, 1, 0).applyQuaternion(this.camera.quaternion).normalize();
+    } else {
+      const clampedPitch = THREE.MathUtils.clamp(pitch * 0.55, -0.45, 0.45);
+      camForward = charForward
+        .clone()
+        .multiplyScalar(Math.cos(clampedPitch))
+        .addScaledVector(charUp, Math.sin(clampedPitch))
+        .normalize();
+      camRight = charRight;
+      camUp = new THREE.Vector3().crossVectors(camRight, camForward).normalize();
+    }
+
+    if (holdingFuse) {
+      // 2-ARM STRAIGHT FUSE HOLD
+      let fuseCenter;
+      if (isFirst && camPos) {
+        fuseCenter = camPos
+          .clone()
+          .addScaledVector(camForward, 0.54)
+          .addScaledVector(camUp, -0.17);
+      } else {
+        const lShoulder = new THREE.Vector3();
+        const rShoulder = new THREE.Vector3();
+        this.bones.leftArm.getWorldPosition(lShoulder);
+        this.bones.rightArm.getWorldPosition(rShoulder);
+        const shoulderMid = lShoulder.add(rShoulder).multiplyScalar(0.5);
+        fuseCenter = shoulderMid.addScaledVector(camForward, 0.50);
+      }
+
+      const leftTarget = fuseCenter.clone().addScaledVector(camRight, -0.132);
+      const rightTarget = fuseCenter.clone().addScaledVector(camRight, 0.132);
+
+      poseLimbBonesTowardTarget({
+        armBone: this.bones.leftArm,
+        foreArmBone: this.bones.leftForeArm,
+        handBone: this.bones.leftHand,
+        targetWorldPos: leftTarget,
+        inwardHintWorld: leftInwardHint,
+      });
+
+      poseLimbBonesTowardTarget({
+        armBone: this.bones.rightArm,
+        foreArmBone: this.bones.rightForeArm,
+        handBone: this.bones.rightHand,
+        targetWorldPos: rightTarget,
+        inwardHintWorld: rightInwardHint,
+      });
+
+      // Position & orient uploaded 3D electronic_fuse.glb dead-center between LeftHand and RightHand palms
+      if (this.characterHeldFuse && this.bones.leftHand && this.bones.rightHand) {
+        this.group.updateMatrixWorld(true);
+        const lPalm = new THREE.Vector3();
+        const rPalm = new THREE.Vector3();
+        this.bones.leftHand.getWorldPosition(lPalm);
+        this.bones.rightHand.getWorldPosition(rPalm);
+
+        if (this.bones.leftHandEnd) {
+          const lTip = new THREE.Vector3();
+          this.bones.leftHandEnd.getWorldPosition(lTip);
+          lPalm.lerp(lTip, 0.36);
+        }
+        if (this.bones.rightHandEnd) {
+          const rTip = new THREE.Vector3();
+          this.bones.rightHandEnd.getWorldPosition(rTip);
+          rPalm.lerp(rTip, 0.36);
+        }
+
+        const midWorld = lPalm.clone().add(rPalm).multiplyScalar(0.5);
+        const localMid = this.group.worldToLocal(midWorld.clone());
+        this.characterHeldFuse.position.copy(localMid);
+
+        // Align local X axis from RightHand to LeftHand so the horizontal fuse spans cleanly between both palms
+        const spanWorld = lPalm.clone().sub(rPalm);
+        if (spanWorld.lengthSq() > 1e-6) {
+          const xAxis = spanWorld.normalize();
+          const zAxis = new THREE.Vector3().crossVectors(xAxis, camUp).normalize();
+          const yAxis = new THREE.Vector3().crossVectors(zAxis, xAxis).normalize();
+          const fuseWorldQuat = new THREE.Quaternion().setFromRotationMatrix(
+            new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis)
+          );
+          const groupWorldQuat = new THREE.Quaternion();
+          this.group.getWorldQuaternion(groupWorldQuat);
+          this.characterHeldFuse.quaternion.copy(groupWorldQuat).invert().multiply(fuseWorldQuat);
+        }
+      }
+    } else {
+      // 1-ARM STRAIGHT FLASHLIGHT HOLD (Right arm straight forward; Left arm stays animated naturally)
+      let rightTarget;
+      if (isFirst && camPos) {
+        rightTarget = camPos
+          .clone()
+          .addScaledVector(camForward, 0.56)
+          .addScaledVector(camRight, 0.175)
+          .addScaledVector(camUp, -0.17);
+      } else {
+        const rShoulder = new THREE.Vector3();
+        this.bones.rightArm.getWorldPosition(rShoulder);
+        rightTarget = rShoulder
+          .clone()
+          .addScaledVector(camForward, 0.54)
+          .addScaledVector(camRight, -0.02);
+      }
+
+      poseLimbBonesTowardTarget({
+        armBone: this.bones.rightArm,
+        foreArmBone: this.bones.rightForeArm,
+        handBone: this.bones.rightHand,
+        targetWorldPos: rightTarget,
+        inwardHintWorld: rightInwardHint,
+      });
     }
   }
 }
