@@ -33,6 +33,8 @@ class NuclearOpacityGame {
     this.isTransitioning = false;
     this.cullingSystem = null;
     this.dogCompanion = null;
+    this._warmedExteriorVersion = -1;
+    this._warmedDogGlb = false;
 
     // UI elements cache
     this.blocker = document.getElementById('blocker');
@@ -202,6 +204,15 @@ class NuclearOpacityGame {
     this.dogCompanion = new DogCompanion(this.scene, this.audioManager);
     if (this.dogCompanion.collider && this.mapLoader) {
       this.mapLoader.colliders.push(this.dogCompanion.collider);
+    }
+    if (this.mapLoader && this.mapLoader.exteriorSectionManager) {
+      const dp = this.dogCompanion.position;
+      this.mapLoader.exteriorSectionManager.registerDynamicObject('dogCompanion', this.dogCompanion.group, {
+        fixedBox: new THREE.Box3(
+          new THREE.Vector3(dp.x - 1.6, dp.y - 0.2, dp.z - 1.6),
+          new THREE.Vector3(dp.x + 1.6, dp.y + 2.6, dp.z + 1.6)
+        )
+      });
     }
 
     // 7. Electronic Fuse & Inventory Manager (Rooms 1, 2, 3 randomized fuse spawns & flashlight drop/pickup)
@@ -1310,7 +1321,8 @@ class NuclearOpacityGame {
           turbineInterior: this.mapLoader ? this.mapLoader.turbineInterior : null,
           room4Interior: this.mapLoader ? this.mapLoader.room4Interior : null,
           room2Interior: this.mapLoader ? this.mapLoader.room2Interior : null,
-          colliders: this.mapLoader ? this.mapLoader.colliders : []
+          colliders: this.mapLoader ? this.mapLoader.colliders : [],
+          exteriorSectionManager: this.mapLoader ? this.mapLoader.exteriorSectionManager : null
         });
       }
 
@@ -1492,9 +1504,27 @@ class NuclearOpacityGame {
             this._syncRitchieDialogueUI(this.dogCompanion.dialogue.getState());
           }
         }
-        if (this.dogCompanion.group) {
+        if (this.dogCompanion.group && (!this.mapLoader || !this.mapLoader.exteriorSectionManager)) {
           this.dogCompanion.group.visible = !this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4 && !this.isInsideRoom2;
         }
+      }
+
+      const isInsideAnyInterior = this.isInsideSector5 || this.isInsideReactor || this.isInsideSector3 || this.isInsideRoom4 || this.isInsideRoom2;
+      if (this.moonLight) {
+        this.moonLight.castShadow = !this.isSoftwareGl && !isInsideAnyInterior;
+      }
+
+      if (this.dogCompanion?.isLoaded && !this._warmedDogGlb) {
+        this._warmedDogGlb = true;
+        this.mapLoader?.exteriorSectionManager?.refreshDynamicObjectBounds('dogCompanion');
+      }
+
+      const extMgr = this.mapLoader?.exteriorSectionManager;
+      if (extMgr && extMgr.sectionList.length > 0 && extMgr.version !== this._warmedExteriorVersion && !this.isTransitioning) {
+        extMgr.warmUp(this.renderer, this.scene, this.camera, {
+          isSoftwareGl: this.isSoftwareGl
+        });
+        this._warmedExteriorVersion = extMgr.version;
       }
 
       // 5. Automated Frustum & Line-Of-Sight Occlusion Culling
@@ -1512,7 +1542,8 @@ class NuclearOpacityGame {
           turbineInterior: this.mapLoader ? this.mapLoader.turbineInterior : null,
           room4Interior: this.mapLoader ? this.mapLoader.room4Interior : null,
           room2Interior: this.mapLoader ? this.mapLoader.room2Interior : null,
-          colliders: this.mapLoader ? this.mapLoader.colliders : []
+          colliders: this.mapLoader ? this.mapLoader.colliders : [],
+          exteriorSectionManager: this.mapLoader ? this.mapLoader.exteriorSectionManager : null
         });
       }
 

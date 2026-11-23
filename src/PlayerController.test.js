@@ -49,3 +49,36 @@ test('PlayerController blocks movement into Sector 5 pallet rack hitbox', () => 
   controller.update(0.1);
   assert.equal(controller.position.y, 30.1, 'Floor elevation in Sector 5 must remain 30.1');
 });
+
+test('PlayerController applies fast mouse flicks immediately without snapping back and rejects bogus pointer-warp spikes', () => {
+  const camera = new THREE.PerspectiveCamera(70, 16 / 9, 0.1, 100);
+  const dummyDom = { addEventListener: () => {}, removeEventListener: () => {} };
+  const dummyMapLoader = {
+    colliders: [],
+    playerSpawn: new THREE.Vector3(35, 6.46, 65),
+    isCatwalkSurface: () => false
+  };
+  const dummyAudio = { playFootstep: () => {}, updateStaminaPanting: () => {} };
+
+  const controller = new PlayerController(camera, dummyDom, dummyMapLoader, dummyAudio);
+  controller.isLocked = true;
+  controller.yaw = 0;
+  controller.pitch = 0;
+  controller._updateCameraRotation();
+
+  // Fast legitimate flick (4x 300px events = ~151 deg)
+  for (let i = 0; i < 4; i++) {
+    controller._onMouseMove({ movementX: 300, movementY: -40 });
+  }
+  const expectedYaw = -4 * 300 * controller.mouseSensitivity;
+  assert.ok(Math.abs(controller.yaw - expectedYaw) < 1e-6, 'Fast mouse flicks must accumulate full yaw immediately');
+
+  // Tick frame update: yaw must NEVER drift or snap back
+  controller.update(0.016);
+  assert.ok(Math.abs(controller.yaw - expectedYaw) < 1e-6, 'Yaw must stay steady after update() without snapping back');
+
+  // Bogus Chromium pointer-lock recenter edge-warp spike (+1440px in a single event) must be ignored
+  controller._onMouseMove({ movementX: 1440, movementY: 0 });
+  assert.ok(Math.abs(controller.yaw - expectedYaw) < 1e-6, 'Bogus >700px single-event pointer-warp spike must be ignored');
+});
+

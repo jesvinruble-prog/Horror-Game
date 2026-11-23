@@ -31,6 +31,8 @@ export class PlayerController {
     this.camera.position.copy(this.position);
     this.pitch = 0; // Look up/down (radians)
     this.yaw = 0;   // Look left/right (radians)
+    this._appliedPitch = null;
+    this._appliedYaw = null;
     this.mouseSensitivity = 0.0022;
 
     // Key states
@@ -82,6 +84,10 @@ export class PlayerController {
     this._moveDirection = new THREE.Vector3();
     this._euler = new THREE.Euler(0, 0, 0, 'YXZ');
     this._groundProbePos = new THREE.Vector3();
+    this._colOrigin = new THREE.Vector3();
+    this._colTarget = new THREE.Vector3();
+    this._colDir = new THREE.Vector3();
+    this._colRaycaster = new THREE.Raycaster();
 
     this._bindEvents();
   }
@@ -178,6 +184,11 @@ export class PlayerController {
     const movementX = e.movementX || 0;
     const movementY = e.movementY || 0;
 
+    // Ignore bogus single-event OS/Chromium PointerLock recenter edge-warp spikes
+    if (Math.abs(movementX) > 700 || Math.abs(movementY) > 700) {
+      return;
+    }
+
     this.yaw -= movementX * this.mouseSensitivity;
     this.pitch -= movementY * this.mouseSensitivity;
 
@@ -191,6 +202,8 @@ export class PlayerController {
   _updateCameraRotation() {
     this._euler.set(this.pitch, this.yaw, 0);
     this.camera.quaternion.setFromEuler(this._euler);
+    this._appliedPitch = this.pitch;
+    this._appliedYaw = this.yaw;
   }
 
   /**
@@ -277,6 +290,10 @@ export class PlayerController {
    */
   update(delta) {
     if (this.isFrozen && !this.isFreeCam) return;
+
+    if (this.pitch !== this._appliedPitch || this.yaw !== this._appliedYaw) {
+      this._updateCameraRotation();
+    }
 
     // Smooth crouch eye-height transition
     this.currentEyeHeight = THREE.MathUtils.damp(
@@ -604,17 +621,19 @@ export class PlayerController {
     const probeHeights = [0.35, 1.0];
     for (let i = 0; i < probeHeights.length; i++) {
       const checkHeight = probeHeights[i];
-      const origin = new THREE.Vector3(this.position.x, this.position.y + checkHeight, this.position.z);
-      const targetPos = new THREE.Vector3(targetX, this.position.y + checkHeight, targetZ);
-      const dir = new THREE.Vector3().subVectors(targetPos, origin);
-      const dist = dir.length();
+      this._colOrigin.set(this.position.x, this.position.y + checkHeight, this.position.z);
+      this._colTarget.set(targetX, this.position.y + checkHeight, targetZ);
+      this._colDir.subVectors(this._colTarget, this._colOrigin);
+      const dist = this._colDir.length();
 
       if (dist < 0.0001) continue;
       const maxDist = radius + dist;
-      dir.normalize();
+      this._colDir.normalize();
 
-      const raycaster = new THREE.Raycaster(origin, dir, 0, maxDist);
-      const intersects = raycaster.intersectObjects(this.mapLoader.colliders, true);
+      this._colRaycaster.set(this._colOrigin, this._colDir);
+      this._colRaycaster.near = 0;
+      this._colRaycaster.far = maxDist;
+      const intersects = this._colRaycaster.intersectObjects(this.mapLoader.colliders, true);
 
       for (const hit of intersects) {
         if (hit.distance < maxDist) {

@@ -16,7 +16,10 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
  * @param {{ targetLength?: number, isViewmodel?: boolean }} [options]
  * @returns {THREE.Group}
  */
-export function styleElectronicFuseModel(model, { targetLength = 0.34, isViewmodel = false } = {}) {
+export function styleElectronicFuseModel(
+  model,
+  { targetLength = 0.34, isViewmodel = false, emissiveIntensity = 3.6 } = {}
+) {
   const wrapper = new THREE.Group();
   wrapper.name = isViewmodel ? 'UploadedFuseViewmodelMesh' : 'UploadedFuseWorldMesh';
 
@@ -54,7 +57,7 @@ export function styleElectronicFuseModel(model, { targetLength = 0.34, isViewmod
       if (isGlassCore) {
         cloned.color = new THREE.Color(0x22c55e);
         cloned.emissive = new THREE.Color(0x39ff14);
-        cloned.emissiveIntensity = 3.6;
+        cloned.emissiveIntensity = emissiveIntensity;
         cloned.roughness = 0.16;
         cloned.metalness = 0.12;
         cloned.transparent = false;
@@ -167,6 +170,76 @@ export function styleDroppedFlashlightModel(model, { targetLength = 0.34 } = {})
   return wrapper;
 }
 
+/**
+ * Hard-to-find candidate spawn pools strictly inside the 3 target interior buildings:
+ * 1. Reactor Containment (origin 550, 30, 400)
+ * 2. Auxiliary Pump House (origin 1000, 30, 400)
+ * 3. Turbine Hall (origin 700, 30, 400)
+ *
+ * No fuses ever spawn in Sector 5 Depot (400, 30, 400) or Reactor Building / Room 4 (850, 30, 400).
+ */
+export const FUSE_ROOM_POOLS = {
+  reactorContainment: {
+    roomName: 'Reactor Containment',
+    candidates: [
+      { x: 558.45, y: 30.06, z: 414.55, spot: 'Behind Dome 1 East Control Console (North)' },
+      { x: 558.45, y: 30.06, z: 419.30, spot: 'Behind Dome 1 East Control Console (South)' },
+      { x: 552.40, y: 30.06, z: 425.70, spot: 'Dome 1 South-East Perimeter Wall Shadow' },
+      { x: 543.75, y: 30.06, z: 410.65, spot: 'Dome 1 North-West Containment Pocket' },
+      { x: 552.15, y: 30.06, z: 393.85, spot: 'Transfer Hallway North-East Airlock Recess' },
+      { x: 547.80, y: 30.06, z: 374.45, spot: 'Dome 2 North Rim Behind Spent Fuel Pool' },
+      { x: 558.75, y: 30.06, z: 384.60, spot: 'Dome 2 East Perimeter Shadow Beside Pool' },
+    ],
+  },
+  auxiliaryPumpHouse: {
+    roomName: 'Auxiliary Pump House',
+    candidates: [
+      { x: 983.90, y: 30.06, z: 392.20, spot: 'North-West Corner Behind Catwalk Stair Foot' },
+      { x: 983.85, y: 30.06, z: 407.60, spot: 'South-West Corner Behind Electrical Breaker Box' },
+      { x: 1004.80, y: 30.06, z: 392.40, spot: 'Under North Catwalk Behind Pump P-02' },
+      { x: 1009.85, y: 29.74, z: 399.65, spot: 'Submerged in East End of Drainage Trench' },
+      { x: 1016.25, y: 30.06, z: 392.60, spot: 'North-East Dark Alcove Behind Surge Tank #1' },
+      { x: 1016.15, y: 30.06, z: 407.45, spot: 'South-East Corner Behind Surge Tank #2' },
+      { x: 1010.70, y: 33.26, z: 392.80, spot: 'Far East End of Upper Grated Catwalk' },
+    ],
+  },
+  turbineHall: {
+    roomName: 'Turbine Hall',
+    candidates: [
+      { x: 687.40, y: 30.06, z: 377.60, spot: 'South-West Corner Behind Turbine Control Bay' },
+      { x: 712.40, y: 30.06, z: 377.50, spot: 'South-East Corner East of MCC Switchgear' },
+      { x: 687.60, y: 30.06, z: 408.00, spot: 'West Wall Gap Behind Feedwater Pump #1' },
+      { x: 687.60, y: 30.06, z: 416.00, spot: 'West Wall Gap Behind Feedwater Pump #2' },
+      { x: 712.60, y: 30.06, z: 395.00, spot: 'East Wall Gap Behind Lube Oil Reservoir' },
+      { x: 712.50, y: 30.06, z: 415.00, spot: 'East Wall Gap Behind Condensate Polisher' },
+      { x: 705.20, y: 30.06, z: 422.40, spot: 'Far North Corridor Behind Turbine Pedestal' },
+      { x: 705.45, y: 31.86, z: 394.00, spot: 'Upper Pedestal East Aisle Behind MSR Vessel' },
+      { x: 695.10, y: 31.86, z: 415.80, spot: 'Upper Pedestal North-West Corner Beside Exciter' },
+    ],
+  },
+};
+
+/**
+ * Selects 1 randomized hidden fuse location per target building (3 total).
+ * @param {() => number} [rng=Math.random]
+ * @returns {Array<{ roomKey: string, room: string, spot: string, pos: THREE.Vector3 }>}
+ */
+export function selectRandomRoomFuses(rng = Math.random) {
+  const keys = ['reactorContainment', 'auxiliaryPumpHouse', 'turbineHall'];
+  return keys.map((roomKey) => {
+    const pool = FUSE_ROOM_POOLS[roomKey];
+    const rawIdx = Math.floor(rng() * pool.candidates.length);
+    const safeIdx = Math.max(0, Math.min(pool.candidates.length - 1, rawIdx));
+    const chosen = pool.candidates[safeIdx];
+    return {
+      roomKey,
+      room: pool.roomName,
+      spot: chosen.spot,
+      pos: new THREE.Vector3(chosen.x, chosen.y, chosen.z),
+    };
+  });
+}
+
 export class FuseManager {
   constructor(scene, camera, audioManager) {
     this.scene = scene;
@@ -251,16 +324,18 @@ export class FuseManager {
     });
     this.heldFuseMeshSlot.add(heldModel);
 
-    // Upgrade uncollected world fuses
+    // Upgrade uncollected world fuses (keep stealthy size & subtle emissive so they stay hard to spot)
     this.uncollectedFuses.forEach((group) => {
       if (group.userData?.collected) return;
       const slot = group.userData?.meshSlot;
       if (slot) {
+        const isHidden = Boolean(group.userData?.hiddenWorldFuse);
         slot.clear();
         slot.add(
           styleElectronicFuseModel(this.fuseTemplate.clone(true), {
-            targetLength: 0.34,
+            targetLength: isHidden ? 0.27 : 0.34,
             isViewmodel: false,
+            emissiveIntensity: isHidden ? 1.45 : 3.4,
           })
         );
       }
@@ -302,7 +377,7 @@ export class FuseManager {
    * @param {boolean} isViewmodel
    * @returns {THREE.Group}
    */
-  createFuseMesh(isViewmodel = false) {
+  createFuseMesh(isViewmodel = false, { hiddenWorldFuse = false } = {}) {
     const group = new THREE.Group();
     group.name = isViewmodel ? 'FuseViewmodel' : 'WorldFuseObject';
 
@@ -310,30 +385,35 @@ export class FuseManager {
     meshSlot.name = 'FuseMeshSlot';
     group.add(meshSlot);
     group.userData.meshSlot = meshSlot;
+    group.userData.hiddenWorldFuse = hiddenWorldFuse;
 
     if (this.fuseTemplate) {
       meshSlot.add(
         styleElectronicFuseModel(this.fuseTemplate.clone(true), {
-          targetLength: isViewmodel ? 0.30 : 0.34,
+          targetLength: isViewmodel ? 0.30 : (hiddenWorldFuse ? 0.27 : 0.32),
           isViewmodel,
+          emissiveIntensity: isViewmodel ? 3.6 : (hiddenWorldFuse ? 1.45 : 3.4),
         })
       );
     } else {
-      meshSlot.add(this._createFallbackFusePlaceholder(isViewmodel));
+      meshSlot.add(this._createFallbackFusePlaceholder(isViewmodel, hiddenWorldFuse));
     }
 
     if (!isViewmodel) {
-      const glowLight = new THREE.PointLight(0x39ff14, 1.1, 3.5);
-      glowLight.position.set(0, 0.08, 0);
+      // Hidden world fuses get only an ultra-short-range 0.75m dim glint (no obvious green wall halo)
+      const glowLight = hiddenWorldFuse
+        ? new THREE.PointLight(0x39ff14, 0.14, 0.75, 2.0)
+        : new THREE.PointLight(0x39ff14, 0.70, 2.2, 1.8);
+      glowLight.position.set(0, 0.05, 0);
       group.add(glowLight);
     }
 
     return group;
   }
 
-  _createFallbackFusePlaceholder(isViewmodel = false) {
+  _createFallbackFusePlaceholder(isViewmodel = false, hiddenWorldFuse = false) {
     const group = new THREE.Group();
-    const scaleFactor = isViewmodel ? 1.0 : 0.85;
+    const scaleFactor = isViewmodel ? 1.0 : (hiddenWorldFuse ? 0.68 : 0.85);
 
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0x4b5563,
@@ -343,7 +423,7 @@ export class FuseManager {
     const radioactiveGreenMat = new THREE.MeshStandardMaterial({
       color: 0x22c55e,
       emissive: 0x39ff14,
-      emissiveIntensity: 3.5,
+      emissiveIntensity: hiddenWorldFuse ? 1.45 : 3.5,
       roughness: 0.2,
       metalness: 0.1,
     });
@@ -394,45 +474,26 @@ export class FuseManager {
   }
 
   _spawnRandomFuses() {
-    const room1Candidates = [
-      new THREE.Vector3(404.5, 30.2, 396.0),
-      new THREE.Vector3(402.0, 30.1, 393.5),
-      new THREE.Vector3(398.5, 30.1, 405.0),
-    ];
-
-    const room2Candidates = [
-      new THREE.Vector3(1000.0, 30.2, 400.5),
-      new THREE.Vector3(992.8, 31.8, 395.8),
-      new THREE.Vector3(1005.2, 30.1, 394.0),
-    ];
-
-    const room3Candidates = [
-      new THREE.Vector3(700.0, 31.8, 392.0),
-      new THREE.Vector3(700.5, 30.1, 418.0),
-      new THREE.Vector3(708.2, 31.8, 405.0),
-    ];
-
-    const pickRandom = (arr) => arr[Math.floor(Math.random() * arr.length)];
-
-    const selectedSpots = [
-      { room: 'Sector 5 Depot (Room 1)', pos: pickRandom(room1Candidates) },
-      { room: 'Auxiliary Pump House (Room 2)', pos: pickRandom(room2Candidates) },
-      { room: 'Turbine Generator Hall (Room 3)', pos: pickRandom(room3Candidates) },
-    ];
+    const selectedSpots = selectRandomRoomFuses(Math.random);
 
     selectedSpots.forEach((spot, idx) => {
-      const fuseObj = this.createFuseMesh(false);
+      const fuseObj = this.createFuseMesh(false, { hiddenWorldFuse: true });
       fuseObj.position.copy(spot.pos);
+      fuseObj.rotation.y = Math.random() * Math.PI * 2;
       fuseObj.userData = {
         ...fuseObj.userData,
         id: `fuse_${idx + 1}`,
+        roomKey: spot.roomKey,
         room: spot.room,
+        spot: spot.spot,
         collected: false,
         baseY: spot.pos.y,
       };
       this.scene.add(fuseObj);
       this.uncollectedFuses.push(fuseObj);
-      console.log(`Spawned randomized electronic fuse in ${spot.room} at (${spot.pos.x.toFixed(1)}, ${spot.pos.y.toFixed(1)}, ${spot.pos.z.toFixed(1)})`);
+      console.log(
+        `Spawned hidden electronic fuse in ${spot.room} (${spot.spot}) at (${spot.pos.x.toFixed(2)}, ${spot.pos.y.toFixed(2)}, ${spot.pos.z.toFixed(2)})`
+      );
     });
   }
 
@@ -445,11 +506,11 @@ export class FuseManager {
       }
     });
 
-    if (nearestDist < 8.0) {
-      const intensity = Math.max(0, 1.0 - nearestDist / 8.0);
+    if (nearestDist < 5.5) {
+      const intensity = Math.max(0, 1.0 - nearestDist / 5.5);
       return {
         nearestDist,
-        radiationBoost: Math.round(intensity * 750),
+        radiationBoost: Math.round(Math.pow(intensity, 1.35) * 680),
       };
     }
     return { nearestDist, radiationBoost: 0 };
@@ -609,13 +670,7 @@ export class FuseManager {
     return group;
   }
 
-  update(delta, time) {
-    this.uncollectedFuses.forEach((f, idx) => {
-      if (!f.userData.collected) {
-        f.rotation.y += delta * 1.2;
-        const baseY = f.userData.baseY ?? f.position.y;
-        f.position.y = baseY + Math.sin(time * 2.5 + idx) * 0.035;
-      }
-    });
+  update(_delta, _time) {
+    // Hidden world fuses remain grounded and motionless so they blend into nooks & corners
   }
 }

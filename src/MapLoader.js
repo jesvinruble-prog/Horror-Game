@@ -11,6 +11,7 @@ import { ReactorInterior } from './ReactorInterior.js';
 import { TurbineInterior } from './TurbineInterior.js';
 import { Room4Interior } from './Room4Interior.js';
 import { Room2Interior } from './Room2Interior.js';
+import { ExteriorSectionManager } from './ExteriorSectionManager.js';
 
 export class MapLoader {
   constructor(scene) {
@@ -61,6 +62,11 @@ export class MapLoader {
 
     // Catwalk mesh list for footstep audio determination
     this.catwalkMeshes = new Set();
+
+    // Spatial grid sectioning & frustum culling manager for exterior map
+    this.exteriorSectionManager = new ExteriorSectionManager({ cellSize: 16, cellHeight: 20 });
+    this.mapGroup.add(this.exteriorSectionManager.rootGroup);
+    this._proceduralFenceObjects = [];
   }
 
   /**
@@ -198,10 +204,15 @@ export class MapLoader {
 
     this.mapGroup.add(model);
 
+    // Partition exterior facility GLB into small 12m x 14m x 12m spatial grid sections.
+    // Original model stays visible=false inside mapGroup so this.colliders raycasts remain 100% intact.
+    this.exteriorSectionManager.buildFromStaticRoot(model);
+
     // 2. Invisible sub-bedrock safety floor (prevents void drops without rendering any visible black geometry)
     const safetyFloorGeo = new THREE.PlaneGeometry(500, 500);
     const safetyFloorMat = new THREE.MeshBasicMaterial({ visible: false });
     const safetyFloor = new THREE.Mesh(safetyFloorGeo, safetyFloorMat);
+    safetyFloor.visible = false;
     safetyFloor.rotation.x = -Math.PI / 2;
     safetyFloor.position.y = -2.0;
     this.mapGroup.add(safetyFloor);
@@ -287,23 +298,36 @@ export class MapLoader {
     doorPortalGroup.add(this.sector5DoorLight);
 
     this.mapGroup.add(doorPortalGroup);
+    this.exteriorSectionManager.registerDynamicObject('sector5DoorPortal', doorPortalGroup, { padding: 1.0 });
 
     // 3.6. Build Sector 5 Interior warehouse out in the abyss (X: 400, Y: 30, Z: 400)
     this.sector5Interior = new Sector5Interior(this.scene, this.colliders);
 
     // 3.7. Build Sector 02 Reactor Containment Complex out in the abyss (X: 550, Y: 30, Z: 400)
     this.reactorInterior = new ReactorInterior(this.scene, this.colliders);
+    if (this.reactorInterior.exteriorDoorGroup) {
+      this.exteriorSectionManager.registerDynamicObject('reactorExteriorDoor', this.reactorInterior.exteriorDoorGroup, { padding: 0.6 });
+    }
 
     // 3.8. Build Sector 03 Turbine Generator Hall out in the abyss (X: 700, Y: 30, Z: 400)
     this.turbineInterior = new TurbineInterior(this.scene, this.colliders);
+    if (this.turbineInterior.exteriorDoorGroup) {
+      this.exteriorSectionManager.registerDynamicObject('turbineExteriorDoor', this.turbineInterior.exteriorDoorGroup, { padding: 0.6 });
+    }
 
     // 3.9. Build Sector 04 Reactor Building (Room 4) out in the abyss (X: 850, Y: 30, Z: 400)
     this.room4Interior = new Room4Interior(this.scene, this.colliders);
+    if (this.room4Interior.exteriorDoorGroup) {
+      this.exteriorSectionManager.registerDynamicObject('room4ExteriorDoor', this.room4Interior.exteriorDoorGroup, { padding: 0.6 });
+    }
 
     // 3.10. Build Room 02 Dark Auxiliary Pump House out in the abyss (X: 1000, Y: 30, Z: 400)
     this.room2Interior = new Room2Interior(this.scene, this.colliders);
     if (this.room2Interior && this.room2Interior.catwalkMeshes) {
       this.room2Interior.catwalkMeshes.forEach((m) => this.catwalkMeshes.add(m));
+    }
+    if (this.room2Interior && this.room2Interior.exteriorDoorGroup) {
+      this.exteriorSectionManager.registerDynamicObject('room2ExteriorDoor', this.room2Interior.exteriorDoorGroup, { padding: 0.6 });
     }
 
     // 4. Atmospheric lighting & beacons
@@ -534,6 +558,7 @@ export class MapLoader {
           const indLight = new THREE.PointLight(0xff2200, 0.4, 4);
           indLight.position.set(0, 0.45, 0.25);
           fuseboxGroup.add(indLight);
+          this.exteriorSectionManager.refreshDynamicObjectBounds('breakerFusebox');
         },
         undefined,
         () => tryLoad(idx + 1)
@@ -544,6 +569,12 @@ export class MapLoader {
 
     this.fuseboxMesh = fuseboxGroup;
     this.mapGroup.add(fuseboxGroup);
+    this.exteriorSectionManager.registerDynamicObject('breakerFusebox', fuseboxGroup, {
+      fixedBox: new THREE.Box3(
+        new THREE.Vector3(x - 1.2, y - 1.2, z - 1.2),
+        new THREE.Vector3(x + 1.2, y + 1.2, z + 1.2)
+      )
+    });
   }
 
   _buildProceduralFusebox(group) {
@@ -597,12 +628,15 @@ export class MapLoader {
       metalness: 0.2,
     });
 
+    const procStaticGroup = new THREE.Group();
+    procStaticGroup.name = 'ProceduralFacilityStatic';
+
     // 1. Massive Courtyard Ground Foundation (280 x 280)
     const groundGeo = new THREE.BoxGeometry(280, 2, 280);
     const groundMesh = new THREE.Mesh(groundGeo, reinforcedConcreteMat);
     groundMesh.position.set(0, -1, 0);
     groundMesh.receiveShadow = true;
-    this.mapGroup.add(groundMesh);
+    procStaticGroup.add(groundMesh);
     this.colliders.push(groundMesh);
 
     // 2. AREA 4: REACTOR CONTAINMENT BUILDING & COOLING TOWER (Center: 0, 0, -10)
@@ -640,14 +674,15 @@ export class MapLoader {
       roughness: 0.3,
     });
     this.reactorBeacon = new THREE.Mesh(beaconGeo, beaconMat);
-    this.reactorBeacon.position.set(0, 56.5, 0);
-    reactorGroup.add(this.reactorBeacon);
+    this.reactorBeacon.position.set(0, 56.5, -10);
+    this.mapGroup.add(this.reactorBeacon);
+    this.exteriorSectionManager.registerDynamicObject('reactorBeacon', this.reactorBeacon, { padding: 1.0 });
 
     const beaconLight = new THREE.PointLight(0xff1111, 2.0, 45);
-    beaconLight.position.set(0, 58, 0);
-    reactorGroup.add(beaconLight);
+    beaconLight.position.set(0, 58, -10);
+    this.mapGroup.add(beaconLight);
 
-    this.mapGroup.add(reactorGroup);
+    procStaticGroup.add(reactorGroup);
 
     // 3. AREA 1: TURBINE HALL (x: -60, z: 40)
     const turbineGroup = this._createFacilityBuilding(
@@ -657,7 +692,7 @@ export class MapLoader {
       weatheredMetalMat,
       hazardStripeMat
     );
-    this.mapGroup.add(turbineGroup);
+    procStaticGroup.add(turbineGroup);
 
     // 4. AREA 2: CONTROL HUB (x: 55, z: -45)
     const controlGroup = this._createFacilityBuilding(
@@ -667,7 +702,7 @@ export class MapLoader {
       reinforcedConcreteMat,
       industrialGrayMat
     );
-    this.mapGroup.add(controlGroup);
+    procStaticGroup.add(controlGroup);
 
     // 5. AREA 3: SPENT FUEL STORAGE (x: -65, z: -55)
     const wasteGroup = this._createFacilityBuilding(
@@ -677,17 +712,21 @@ export class MapLoader {
       industrialGrayMat,
       reinforcedConcreteMat
     );
-    this.mapGroup.add(wasteGroup);
+    procStaticGroup.add(wasteGroup);
 
     // 6. AREA 5: LOADING BAY & DOCKS (x: 75, z: 15) - Player Spawn Zone
     const loadingGroup = this._createLoadingBay(75, 15, reinforcedConcreteMat, weatheredMetalMat, hazardStripeMat);
-    this.mapGroup.add(loadingGroup);
+    procStaticGroup.add(loadingGroup);
+
+    this.mapGroup.add(procStaticGroup);
 
     // 7. ELEVATED METAL CATWALKS & RAMPS (y = 3.6m)
     this._createCatwalkNetwork(catwalkGrateMat, weatheredMetalMat);
 
     // 8. INDUSTRIAL PIPE NETWORK
     this._createPipes(weatheredMetalMat);
+
+    this.exteriorSectionManager.buildFromStaticRoot(procStaticGroup);
 
     // 9. PERIMETER SECURITY FENCES (Boundary 260 units)
     this._loadAndPlacePerimeterFences(2.0, {
@@ -1001,14 +1040,18 @@ export class MapLoader {
 
     const cols = [northCol, southCol, westCol, eastCol];
     cols.forEach((col) => {
+      col.visible = false;
       this.colliders.push(col);
       fenceGroup.add(col);
     });
 
-    // 4. Procedural fallback placeholder while GLB loads
-    const proceduralFence = this._createProceduralFenceInstanced(matrices, totalInstances, NATIVE_LENGTH);
-    fenceGroup.add(proceduralFence);
+    // Partition corner posts & caps into their spatial corner sections
     this.mapGroup.add(fenceGroup);
+    this.exteriorSectionManager.partitionChildrenIntoSections(fenceGroup);
+
+    // 4. Procedural fallback placeholder while GLB loads (partitioned per spatial cell)
+    const procItems = this._createProceduralFenceSpec(NATIVE_LENGTH);
+    this._proceduralFenceObjects = this.exteriorSectionManager.addInstancedItems(procItems, matrices);
 
     // 5. Load /models/fence.glb or /fence.glb
     const loader = new GLTFLoader();
@@ -1034,36 +1077,29 @@ export class MapLoader {
               const bakedGeom = child.geometry.clone();
               bakedGeom.applyMatrix4(child.matrixWorld);
               bakedGeom.computeVertexNormals();
+              bakedGeom.computeBoundingBox();
 
               const mat = child.material.clone ? child.material.clone() : child.material;
               mat.side = THREE.DoubleSide;
               mat.envMapIntensity = 0.25;
 
+              // Only low-poly solid posts/curbs (01_2_01_0, 64 tris) cast shadows; skip 3,280-tri lattice (02_02_0) & wire plane (01_01_0)
+              const isSolidPost = (child.name || '').includes('01_2_01_0');
               subMeshes.push({
                 geometry: bakedGeom,
                 material: mat,
-                name: child.name || ''
+                name: child.name || '',
+                castShadow: isSolidPost,
+                receiveShadow: true
               });
             }
           });
 
           if (subMeshes.length > 0) {
-            fenceGroup.remove(proceduralFence);
-
-            subMeshes.forEach((item) => {
-              const isWire = item.name.includes('01_01_0');
-              const inst = new THREE.InstancedMesh(item.geometry, item.material, totalInstances);
-              // Only solid concrete base and metal posts cast shadows to eliminate GPU lag!
-              inst.castShadow = !isWire;
-              inst.receiveShadow = true;
-              inst.frustumCulled = true;
-              for (let k = 0; k < totalInstances; k++) {
-                inst.setMatrixAt(k, matrices[k]);
-              }
-              inst.instanceMatrix.needsUpdate = true;
-              inst.computeBoundingSphere();
-              fenceGroup.add(inst);
-            });
+            // Remove procedural fence chunks cleanly and insert spatially partitioned GLB fence chunks
+            this.exteriorSectionManager.removeSectionObjects(this._proceduralFenceObjects);
+            this._proceduralFenceObjects = [];
+            this.exteriorSectionManager.addInstancedItems(subMeshes, matrices);
           }
         },
         undefined,
@@ -1072,6 +1108,44 @@ export class MapLoader {
     };
 
     tryLoad(0);
+  }
+
+  _createProceduralFenceSpec(segmentLength) {
+    const curbMat = new THREE.MeshStandardMaterial({
+      color: 0x4a5460,
+      roughness: 0.85,
+      metalness: 0.1
+    });
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x6e7888,
+      roughness: 0.45,
+      metalness: 0.75
+    });
+    const meshMat = new THREE.MeshStandardMaterial({
+      color: 0x8a96a8,
+      roughness: 0.5,
+      metalness: 0.6,
+      wireframe: true
+    });
+
+    const curbGeo = new THREE.BoxGeometry(segmentLength, 0.5, 0.36);
+    curbGeo.translate(0, 0.25, 0);
+    curbGeo.computeBoundingBox();
+
+    const wireGeo = new THREE.PlaneGeometry(segmentLength, 2.0);
+    wireGeo.translate(0, 1.5, 0);
+    wireGeo.computeBoundingBox();
+
+    const railGeo = new THREE.CylinderGeometry(0.035, 0.035, segmentLength, 8);
+    railGeo.rotateZ(Math.PI / 2);
+    railGeo.translate(0, 2.5, 0);
+    railGeo.computeBoundingBox();
+
+    return [
+      { geometry: curbGeo, material: curbMat, castShadow: true, receiveShadow: true, name: 'ProcFenceCurb' },
+      { geometry: wireGeo, material: meshMat, castShadow: false, receiveShadow: true, name: 'ProcFenceWire' },
+      { geometry: railGeo, material: postMat, castShadow: true, receiveShadow: true, name: 'ProcFenceRail' }
+    ];
   }
 
   _createProceduralFenceInstanced(matrices, count, segmentLength) {
@@ -1175,7 +1249,8 @@ export class MapLoader {
   _addAtmosphericProps() {
     const postLight = new THREE.PointLight(0xffeedd, 0.4, 25);
     postLight.position.set(30, 4, 30);
-    postLight.castShadow = true;
+    // Avoid 6-face cubemap shadow pass on atmospheric yard light (moonLight handles exterior shadows)
+    postLight.castShadow = false;
     this.mapGroup.add(postLight);
 
     // Glowing red beacon atop plant
@@ -1189,6 +1264,7 @@ export class MapLoader {
       this.reactorBeacon = new THREE.Mesh(beaconGeo, beaconMat);
       this.reactorBeacon.position.set(0, 48, -10);
       this.mapGroup.add(this.reactorBeacon);
+      this.exteriorSectionManager.registerDynamicObject('reactorBeacon', this.reactorBeacon, { padding: 1.0 });
 
       const beaconLight = new THREE.PointLight(0xff1111, 2.2, 50);
       beaconLight.position.set(0, 50, -10);
@@ -1291,6 +1367,62 @@ export class MapLoader {
     tryLoad(0);
   }
 
+  _bakeBloodSplatterAsset(rawGeometry) {
+    if (typeof document === 'undefined' || !rawGeometry || !rawGeometry.attributes?.position) {
+      return { geometry: rawGeometry, alphaMap: null };
+    }
+    rawGeometry.computeBoundingBox();
+    const bb = rawGeometry.boundingBox;
+    const minX = bb.min.x;
+    const maxX = bb.max.x;
+    const minZ = bb.min.z;
+    const maxZ = bb.max.z;
+    const spanX = Math.max(0.05, maxX - minX);
+    const spanZ = Math.max(0.05, maxZ - minZ);
+    const padX = spanX * 0.04;
+    const padZ = spanZ * 0.04;
+    const totalW = spanX + padX * 2;
+    const totalD = spanZ + padZ * 2;
+
+    const size = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+    ctx.fillStyle = '#ffffff';
+
+    const pos = rawGeometry.attributes.position;
+    const idx = rawGeometry.index;
+    const triCount = (idx ? idx.count : pos.count);
+    const toPx = (x) => ((x - (minX - padX)) / totalW) * size;
+    const toPy = (z) => ((z - (minZ - padZ)) / totalD) * size;
+
+    ctx.beginPath();
+    for (let i = 0; i + 2 < triCount; i += 3) {
+      const i0 = idx ? idx.getX(i) : i;
+      const i1 = idx ? idx.getX(i + 1) : i + 1;
+      const i2 = idx ? idx.getX(i + 2) : i + 2;
+      ctx.moveTo(toPx(pos.getX(i0)), toPy(pos.getZ(i0)));
+      ctx.lineTo(toPx(pos.getX(i1)), toPy(pos.getZ(i1)));
+      ctx.lineTo(toPx(pos.getX(i2)), toPy(pos.getZ(i2)));
+      ctx.closePath();
+    }
+    ctx.fill();
+
+    const alphaMap = new THREE.CanvasTexture(canvas);
+    alphaMap.needsUpdate = true;
+
+    const quadGeo = new THREE.PlaneGeometry(totalW, totalD);
+    quadGeo.rotateX(-Math.PI / 2);
+    quadGeo.translate((minX + maxX) * 0.5, 0.002, (minZ + maxZ) * 0.5);
+    quadGeo.computeBoundingBox();
+    quadGeo.computeBoundingSphere();
+
+    return { geometry: quadGeo, alphaMap };
+  }
+
   /**
    * Spawns curated, non-repetitive blood splatter locations with varied rotations,
    * non-uniform scales, distinct blood material states, satellite droplets, drag marks, and wall smears.
@@ -1302,42 +1434,33 @@ export class MapLoader {
     const bloodGroup = new THREE.Group();
     bloodGroup.name = 'HorrorBloodDecorations';
 
+    const baked = isGltfMesh
+      ? this._bakeBloodSplatterAsset(splatterGeometry)
+      : { geometry: splatterGeometry, alphaMap: null };
+    const decalGeo = baked.geometry;
+
     // 3 distinct blood material ages to ensure zero repetition in appearance
-    // 1. Fresh arterial blood (wet, high specular sheen, arterial red)
-    const freshMat = new THREE.MeshStandardMaterial({
-      color: 0x8e0505,
-      roughness: 0.12,
-      metalness: 0.08,
+    const mkMat = (color, roughness, metalness, alphaMap = null) => new THREE.MeshStandardMaterial({
+      color,
+      roughness,
+      metalness,
       side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -2.0,
       polygonOffsetUnits: -2.0,
-      depthWrite: false
+      depthWrite: false,
+      ...(alphaMap ? { alphaMap, alphaTest: 0.45 } : {})
     });
 
-    // 2. Thick coagulated pooling blood (deep wine-burgundy, viscous surface)
-    const darkMat = new THREE.MeshStandardMaterial({
-      color: 0x540202,
-      roughness: 0.20,
-      metalness: 0.05,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2.0,
-      polygonOffsetUnits: -2.0,
-      depthWrite: false
-    });
+    // Droplet solid materials (used on CircleGeometry satellite drops)
+    const freshDropMat = mkMat(0x8e0505, 0.12, 0.08, null);
+    const darkDropMat = mkMat(0x540202, 0.20, 0.05, null);
+    const driedDropMat = mkMat(0x380505, 0.48, 0.02, null);
 
-    // 3. Dried oxidized crusted blood (dark brownish-maroon, matte finish)
-    const driedMat = new THREE.MeshStandardMaterial({
-      color: 0x380505,
-      roughness: 0.48,
-      metalness: 0.02,
-      side: THREE.DoubleSide,
-      polygonOffset: true,
-      polygonOffsetFactor: -2.0,
-      polygonOffsetUnits: -2.0,
-      depthWrite: false
-    });
+    // Splatter silhouette materials (uses exact GLB-baked alpha cutout when available)
+    const freshMat = baked.alphaMap ? mkMat(0x8e0505, 0.12, 0.08, baked.alphaMap) : freshDropMat;
+    const darkMat = baked.alphaMap ? mkMat(0x540202, 0.20, 0.05, baked.alphaMap) : darkDropMat;
+    const driedMat = baked.alphaMap ? mkMat(0x380505, 0.48, 0.02, baked.alphaMap) : driedDropMat;
 
     // Curated environmental storytelling positions across the abandoned facility
     const bloodSites = [
@@ -1385,11 +1508,10 @@ export class MapLoader {
 
       // Select material style
       const activeMat = site.style === 'fresh' ? freshMat : site.style === 'dark' ? darkMat : driedMat;
+      const activeDropMat = site.style === 'fresh' ? freshDropMat : site.style === 'dark' ? darkDropMat : driedDropMat;
 
       // Create primary 3D splatter mesh instance
-      // Note: The raw geometry from small_blood_splatter.glb already lies flat in the XZ floor plane (thickness Y ~ 0.0039m).
-      // We do NOT apply any X-axis tilt so it stays 100% flush on the floor.
-      const splatterMesh = new THREE.Mesh(splatterGeometry, activeMat);
+      const splatterMesh = new THREE.Mesh(decalGeo, activeMat);
       splatterMesh.castShadow = false;
       splatterMesh.receiveShadow = true;
 
@@ -1409,9 +1531,11 @@ export class MapLoader {
       splatterGroup.add(splatterMesh);
       bloodGroup.add(splatterGroup);
 
-      // For struggle sites, place a secondary smaller 3D model splatter stretched along direction instead of any rectangle
+      // For struggle sites, place a secondary smaller 3D model splatter stretched along direction
       if (site.type === 'drag') {
-        const trailMesh = new THREE.Mesh(splatterGeometry, activeMat);
+        const trailMesh = new THREE.Mesh(decalGeo, activeMat);
+        trailMesh.castShadow = false;
+        trailMesh.receiveShadow = true;
         const trailGroup = new THREE.Group();
         const trailDist = site.scale * 0.75;
         const trailX = site.x + Math.sin(yaw) * trailDist;
@@ -1420,7 +1544,7 @@ export class MapLoader {
 
         trailGroup.position.set(trailX, trailGround.y + 0.009, trailZ);
         trailGroup.rotation.y = yaw + (Math.random() - 0.5) * 0.5;
-        trailGroup.scale.set(site.scale * 0.65, 1.0, site.scale * 1.35); // Elongated organic splatter
+        trailGroup.scale.set(site.scale * 0.65, 1.0, site.scale * 1.35);
         trailGroup.add(trailMesh);
         bloodGroup.add(trailGroup);
       }
@@ -1436,7 +1560,7 @@ export class MapLoader {
 
         const dropRadius = 0.03 + Math.random() * 0.07;
         const dropGeo = new THREE.CircleGeometry(dropRadius, 7);
-        const dropMesh = new THREE.Mesh(dropGeo, activeMat);
+        const dropMesh = new THREE.Mesh(dropGeo, activeDropMat);
         dropMesh.rotation.x = -Math.PI / 2;
         dropMesh.position.set(dropX, dropGround.y + 0.010, dropZ);
         dropMesh.scale.set(1.0 + Math.random() * 0.5, 1.0, 1.0);
@@ -1471,7 +1595,7 @@ export class MapLoader {
       if (!wallHit) return; // Only place if an actual physical wall is detected
 
       const activeMat = probe.style === 'fresh' ? freshMat : probe.style === 'dark' ? darkMat : driedMat;
-      const wallMesh = new THREE.Mesh(splatterGeometry, activeMat);
+      const wallMesh = new THREE.Mesh(decalGeo, activeMat);
       wallMesh.castShadow = false;
       wallMesh.receiveShadow = true;
 
@@ -1495,6 +1619,7 @@ export class MapLoader {
     });
 
     this.mapGroup.add(bloodGroup);
+    this.exteriorSectionManager.buildFromStaticRoot(bloodGroup);
   }
 
   /**

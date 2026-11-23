@@ -22,6 +22,7 @@ export class CullingSystem {
     // Cache vectors to prevent garbage collection spikes
     this._rayDir = new THREE.Vector3();
     this._camPos = new THREE.Vector3();
+    this._camDir = new THREE.Vector3();
     this._probePos = new THREE.Vector3();
     this._targetWorldPos = new THREE.Vector3();
 
@@ -35,6 +36,7 @@ export class CullingSystem {
     // Detect mobile or tablet device
     this.isMobileOrTablet = this._detectMobileOrTablet();
     this.maxDetailDistance = this.isMobileOrTablet ? 45.0 : 90.0;
+    this.lastExteriorStats = null;
   }
 
   _detectMobileOrTablet() {
@@ -50,9 +52,12 @@ export class CullingSystem {
    * Updates camera frustum from current camera matrices.
    */
   updateFrustum() {
+    this.camera.updateMatrixWorld(true);
+    this.camera.matrixWorldInverse.copy(this.camera.matrixWorld).invert();
     this.projScreenMatrix.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
     this.frustum.setFromProjectionMatrix(this.projScreenMatrix);
     this.camera.getWorldPosition(this._camPos);
+    this.camera.getWorldDirection(this._camDir);
   }
 
   /**
@@ -218,7 +223,7 @@ export class CullingSystem {
    * @param {TurbineInterior} [context.turbineInterior]
    * @param {THREE.Object3D[]} context.colliders
    */
-  update({ isInsideSector5, isInsideReactor, isInsideSector3, isInsideRoom4, isInsideRoom2, mapGroup, sector5Interior, reactorInterior, turbineInterior, room4Interior, room2Interior, colliders }) {
+  update({ isInsideSector5, isInsideReactor, isInsideSector3, isInsideRoom4, isInsideRoom2, mapGroup, sector5Interior, reactorInterior, turbineInterior, room4Interior, room2Interior, colliders, exteriorSectionManager = null }) {
     this.frameIndex++;
     this.updateFrustum();
 
@@ -234,15 +239,24 @@ export class CullingSystem {
     if (reactorInterior && reactorInterior.group) {
       reactorInterior.group.visible = !!isInsideReactor;
     }
+    if (reactorInterior && reactorInterior.exteriorDoorGroup) {
+      reactorInterior.exteriorDoorGroup.visible = !isInsideAnyInterior;
+    }
 
     // Sector 03 Turbine Generator Hall visibility
     if (turbineInterior && turbineInterior.group) {
       turbineInterior.group.visible = !!isInsideSector3;
     }
+    if (turbineInterior && turbineInterior.exteriorDoorGroup) {
+      turbineInterior.exteriorDoorGroup.visible = !isInsideAnyInterior;
+    }
 
     // Sector 04 Reactor Building (Room 4) visibility
     if (room4Interior && room4Interior.group) {
       room4Interior.group.visible = !!isInsideRoom4;
+    }
+    if (room4Interior && room4Interior.exteriorDoorGroup) {
+      room4Interior.exteriorDoorGroup.visible = !isInsideAnyInterior;
     }
 
     // Room 02 Auxiliary Pump House visibility
@@ -256,6 +270,17 @@ export class CullingSystem {
     // Exterior facility map visibility
     if (mapGroup) {
       mapGroup.visible = !isInsideAnyInterior;
+    }
+
+    // Spatial grid section frustum culling for exterior map & dynamic exterior props
+    if (exteriorSectionManager) {
+      this.lastExteriorStats = exteriorSectionManager.cull(this.frustum, this._camPos, {
+        isInsideAnyInterior,
+        maxDistance: this.isMobileOrTablet ? 90 : 125,
+        nearbyRadius: 24,
+        frustumPadXZ: 1.5,
+        cameraForwardY: this._camDir.y
+      });
     }
 
     // 2. REGISTERED PROPS / FURNITURE OCCLUSION CULLING (Distributed Round-Robin)
