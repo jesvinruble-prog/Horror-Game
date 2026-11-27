@@ -731,8 +731,8 @@ export class Room4Interior {
     lampBulb.position.set(0, doorH / 2 + 1.22, -0.18);
     this.exteriorDoorGroup.add(lampBulb);
 
-    const doorLight = new THREE.PointLight(0xfef08a, 1.8, 9.5);
-    doorLight.position.set(0, doorH / 2 + 1.15, -0.65);
+    const doorLight = new THREE.PointLight(0xfef08a, 1.1, 3.2, 1.8);
+    doorLight.position.set(0, doorH / 2 + 1.15, -0.32);
     this.exteriorDoorGroup.add(doorLight);
 
     this.scene.add(this.exteriorDoorGroup);

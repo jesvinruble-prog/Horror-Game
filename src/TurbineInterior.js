@@ -38,6 +38,47 @@
 
 import * as THREE from 'three';
 
+export const TURBINE_FLOOD_ZONE = {
+  minX: 706.9,
+  maxX: 712.3,
+  minZ: 402.0,
+  maxZ: 408.4,
+  wireX: 709.1,
+  wireZ: 405.45,
+  hazardRadius: 2.35,
+  maxFloorY: 31.0,
+};
+
+/**
+ * Pure helper: returns true when player stands inside the lower-deck flooded Turbine floor puddle.
+ * @param {number} worldX
+ * @param {number} worldZ
+ * @param {number} [worldY=30.0]
+ * @returns {boolean}
+ */
+export function isPointInTurbineFloodZone(worldX, worldZ, worldY = 30.0) {
+  if (worldY > TURBINE_FLOOD_ZONE.maxFloorY) return false;
+  return (
+    worldX >= TURBINE_FLOOD_ZONE.minX &&
+    worldX <= TURBINE_FLOOD_ZONE.maxX &&
+    worldZ >= TURBINE_FLOOD_ZONE.minZ &&
+    worldZ <= TURBINE_FLOOD_ZONE.maxZ
+  );
+}
+
+/**
+ * Pure helper: returns true when player enters the energized high-voltage radius of the severed cable trap.
+ * @param {number} worldX
+ * @param {number} worldZ
+ * @param {number} [worldY=30.0]
+ * @returns {boolean}
+ */
+export function isPointInTurbineLiveWireTrap(worldX, worldZ, worldY = 30.0) {
+  if (!isPointInTurbineFloodZone(worldX, worldZ, worldY)) return false;
+  const dist = Math.hypot(worldX - TURBINE_FLOOD_ZONE.wireX, worldZ - TURBINE_FLOOD_ZONE.wireZ);
+  return dist <= TURBINE_FLOOD_ZONE.hazardRadius;
+}
+
 export class TurbineInterior {
   /**
    * @param {THREE.Scene} scene
@@ -81,6 +122,12 @@ export class TurbineInterior {
     this.crtMats = [];
     this.rotorShafts = [];
     this.gaugeNeedles = [];
+    this.liveWireSparkLight = null;
+    this.liveWireSparkCoreMat = null;
+    this.liveWireSparkArcs = [];
+    this.floodWaterMat = null;
+    this.ripples = [];
+    this.dripParticles = [];
 
     this._buildMaterials();
     this._buildExteriorDoor();
@@ -90,6 +137,7 @@ export class TurbineInterior {
     this._buildOverheadGantryCrane();
     this._buildCatwalksAndMezzanines();
     this._buildAuxiliaryMachinery();
+    this._buildFloodedLiveWireTrap();
     this._buildSteamAndPipingNetwork();
     this._buildCableTrays();
     this._buildControlStationAndInstrumentation();
@@ -916,8 +964,8 @@ export class TurbineInterior {
     lampHood.position.set(0.18, 2.08, 0);
     this.exteriorDoorGroup.add(lampHood);
 
-    const doorLight = new THREE.PointLight(0xfef08a, 1.4, 7.0);
-    doorLight.position.set(0.50, 1.95, 0);
+    const doorLight = new THREE.PointLight(0xfef08a, 1.0, 3.2, 1.8);
+    doorLight.position.set(0.28, 1.95, 0);
     this.exteriorDoorGroup.add(doorLight);
 
     this.scene.add(this.exteriorDoorGroup);
@@ -2594,6 +2642,165 @@ export class TurbineInterior {
     this.group.add(mccGroup);
   }
 
+  /**
+   * Builds the Flooded Floor Zone + Severed Sparking High-Voltage Live-Wire Trap
+   * on the open East lower generator aisle (local X: +6.9..+12.3, Z: +2.0..+8.4).
+   */
+  _buildFloodedLiveWireTrap() {
+    const trapGroup = new THREE.Group();
+    trapGroup.name = 'TurbineFloodedLiveWireTrap';
+
+    // 1. Hazard perimeter tape & containment puddle surface
+    const poolCenterX = 9.6;
+    const poolCenterZ = 5.2;
+    const poolW = 5.4;
+    const poolL = 6.4;
+
+    const borderNorth = new THREE.Mesh(new THREE.BoxGeometry(poolW + 0.16, 0.025, 0.16), this.hazardMat);
+    borderNorth.position.set(poolCenterX, 0.013, poolCenterZ - poolL / 2);
+    trapGroup.add(borderNorth);
+
+    const borderSouth = new THREE.Mesh(new THREE.BoxGeometry(poolW + 0.16, 0.025, 0.16), this.hazardMat);
+    borderSouth.position.set(poolCenterX, 0.013, poolCenterZ + poolL / 2);
+    trapGroup.add(borderSouth);
+
+    const borderWest = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, poolL), this.hazardMat);
+    borderWest.position.set(poolCenterX - poolW / 2, 0.013, poolCenterZ);
+    trapGroup.add(borderWest);
+
+    const borderEast = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.025, poolL), this.hazardMat);
+    borderEast.position.set(poolCenterX + poolW / 2, 0.013, poolCenterZ);
+    trapGroup.add(borderEast);
+
+    this.floodWaterMat = new THREE.MeshStandardMaterial({
+      color: 0x0f2936,
+      emissive: 0x083344,
+      emissiveIntensity: 0.35,
+      roughness: 0.08,
+      metalness: 0.72,
+      transparent: true,
+      opacity: 0.84,
+    });
+    const waterGeo = new THREE.PlaneGeometry(poolW - 0.16, poolL - 0.16);
+    waterGeo.rotateX(-Math.PI / 2);
+    const waterMesh = new THREE.Mesh(waterGeo, this.floodWaterMat);
+    waterMesh.position.set(poolCenterX, 0.024, poolCenterZ);
+    trapGroup.add(waterMesh);
+
+    // 2. Damaged 4.16 kV Junction Box anchored to East concrete wall (X = +13.75, Z = +5.2)
+    const jBoxGroup = new THREE.Group();
+    jBoxGroup.position.set(this.width / 2 - 0.25, 1.65, poolCenterZ);
+
+    const boxBody = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.92, 0.72), this.castIronMat);
+    jBoxGroup.add(boxBody);
+
+    const doorPanel = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.84, 0.64), this.steelMat);
+    doorPanel.position.set(-0.24, 0, 0.38);
+    doorPanel.rotation.y = 0.85; // Blown partially open
+    jBoxGroup.add(doorPanel);
+
+    const warnSignMat = this._createSignMaterial('4.16 kV LIVE CABLE', 'HAZARD // FLOODED FLOOR', '#7f1d1d', '#facc15');
+    const warnSign = new THREE.Mesh(new THREE.PlaneGeometry(0.95, 0.28), warnSignMat);
+    warnSign.rotation.y = -Math.PI / 2;
+    warnSign.position.set(-0.18, 0.74, 0);
+    jBoxGroup.add(warnSign);
+
+    trapGroup.add(jBoxGroup);
+
+    // 3. Severed armored power cable snaking from wall junction box into puddle floor (local X = 9.1, Z = 5.45)
+    const cableCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(13.68, 1.32, 5.20),
+      new THREE.Vector3(13.05, 0.28, 5.12),
+      new THREE.Vector3(11.75, 0.045, 5.24),
+      new THREE.Vector3(10.25, 0.038, 5.36),
+      new THREE.Vector3(9.10, 0.040, 5.45),
+    ]);
+    const cableGeo = new THREE.TubeGeometry(cableCurve, 28, 0.06, 10, false);
+    const cableMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.65, metalness: 0.35 });
+    const cableMesh = new THREE.Mesh(cableGeo, cableMat);
+    trapGroup.add(cableMesh);
+
+    // Frayed copper strands protruding from severed end into water
+    for (let s = 0; s < 4; s++) {
+      const strand = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.008, 0.22, 6), this.brassMat);
+      strand.position.set(8.98 - s * 0.02, 0.048 + (s % 2) * 0.022, 5.44 + (s - 1.5) * 0.035);
+      strand.rotation.z = Math.PI / 2 + (s - 1.5) * 0.16;
+      strand.rotation.y = (s - 1.5) * 0.2;
+      trapGroup.add(strand);
+    }
+
+    // 4. Electric Spark Core, Arcs & Flashing Cyan PointLight
+    this.liveWireSparkCoreMat = new THREE.MeshBasicMaterial({
+      color: 0xe0f2fe,
+      toneMapped: false,
+    });
+    const sparkCore = new THREE.Mesh(new THREE.SphereGeometry(0.095, 10, 10), this.liveWireSparkCoreMat);
+    sparkCore.position.set(9.02, 0.065, 5.45);
+    trapGroup.add(sparkCore);
+
+    const arcMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.92,
+      toneMapped: false,
+    });
+    this.liveWireSparkArcs = [];
+    for (let a = 0; a < 3; a++) {
+      const arc = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.032, 0.032), arcMat.clone());
+      arc.position.set(9.00, 0.11, 5.45);
+      arc.rotation.y = a * 1.05;
+      arc.rotation.z = (a - 1) * 0.30;
+      trapGroup.add(arc);
+      this.liveWireSparkArcs.push(arc);
+    }
+
+    this.liveWireSparkLight = new THREE.PointLight(0x38bdf8, 2.5, 8.5);
+    this.liveWireSparkLight.castShadow = false;
+    this.liveWireSparkLight.position.set(9.05, 0.35, 5.45);
+    trapGroup.add(this.liveWireSparkLight);
+
+    // 5. Overhead condensate pipe drip streaks feeding the flooded puddle (matching Room 2 atmosphere)
+    const dripMat = new THREE.MeshBasicMaterial({ color: 0x99d5de, transparent: true, opacity: 0.72 });
+    const dripGeo = new THREE.CylinderGeometry(0.014, 0.024, 0.18, 6);
+    const dripSpots = [
+      { x: 8.6, z: 3.4, topY: 3.48, botY: 0.03, speed: 5.0, phase: 0.12 },
+      { x: 10.4, z: 5.1, topY: 3.48, botY: 0.03, speed: 5.6, phase: 0.48 },
+      { x: 11.4, z: 7.0, topY: 3.48, botY: 0.03, speed: 4.8, phase: 0.79 },
+    ];
+    dripSpots.forEach((d) => {
+      const dripMesh = new THREE.Mesh(dripGeo, dripMat);
+      dripMesh.position.set(d.x, d.topY, d.z);
+      trapGroup.add(dripMesh);
+      this.dripParticles.push({ ...d, mesh: dripMesh });
+    });
+
+    this.group.add(trapGroup);
+  }
+
+  /**
+   * Spawns a transient expanding water ripple ring when player splashes through the Turbine flooded aisle.
+   * @param {number} worldX
+   * @param {number} worldZ
+   */
+  spawnFootstepRipple(worldX, worldZ) {
+    if (!this.group.visible) return;
+    const lx = worldX - this.origin.x;
+    const lz = worldZ - this.origin.z;
+
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0x7dd3fc,
+      transparent: true,
+      opacity: 0.48,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.12, 0.19, 18), ringMat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(lx, 0.032, lz);
+    this.group.add(ring);
+    this.ripples.push({ mesh: ring, mat: ringMat, age: 0, maxAge: 0.65 });
+  }
+
   // =========================================================================
   // 100% PHYSICALLY CONNECTED PIPING NETWORK (ZERO FLOATING PIPES)
   // =========================================================================
@@ -3088,6 +3295,52 @@ export class TurbineInterior {
     const crtFlicker = 1.15 + Math.sin(time * 18.0) * 0.12 + (Math.random() - 0.5) * 0.05;
     for (const mat of this.crtMats) {
       mat.emissiveIntensity = crtFlicker;
+    }
+
+    // Intermittent high-voltage severed live-wire spark bursts & water reflection shimmer
+    const sparkBurst = (Math.sin(time * 17.3) * Math.cos(time * 29.7)) > 0.05;
+    if (this.liveWireSparkLight) {
+      this.liveWireSparkLight.intensity = sparkBurst ? (3.4 + Math.sin(time * 48.0) * 1.1) : 0.65;
+    }
+    if (this.liveWireSparkCoreMat) {
+      this.liveWireSparkCoreMat.color.setHex(sparkBurst ? 0xf0f9ff : 0x38bdf8);
+    }
+    for (let i = 0; i < this.liveWireSparkArcs.length; i++) {
+      const arc = this.liveWireSparkArcs[i];
+      arc.visible = true;
+      arc.material.opacity = sparkBurst ? 0.95 : 0.32;
+      arc.rotation.y = time * 12.0 + i * 1.1;
+      arc.scale.x = sparkBurst
+        ? (0.9 + 0.65 * Math.abs(Math.sin(time * 22.0 + i)))
+        : (0.45 + 0.2 * Math.sin(time * 14.0 + i));
+    }
+    if (this.floodWaterMat) {
+      this.floodWaterMat.emissiveIntensity = sparkBurst ? 0.85 : 0.35;
+    }
+
+    // Dripping water streaks from East condensate header into flooded puddle
+    for (let i = 0; i < this.dripParticles.length; i++) {
+      const d = this.dripParticles[i];
+      const span = d.topY - d.botY;
+      const t = (time * d.speed * 0.35 + d.phase) % 1.0;
+      d.mesh.position.y = d.topY - t * t * span;
+    }
+
+    // Expand & fade footstep splash ripples
+    for (let i = this.ripples.length - 1; i >= 0; i--) {
+      const r = this.ripples[i];
+      r.age += delta;
+      const p = r.age / r.maxAge;
+      if (p >= 1.0) {
+        this.group.remove(r.mesh);
+        r.mesh.geometry.dispose();
+        r.mat.dispose();
+        this.ripples.splice(i, 1);
+      } else {
+        const sc = 1.0 + p * 4.5;
+        r.mesh.scale.set(sc, sc, 1);
+        r.mat.opacity = 0.48 * (1.0 - p);
+      }
     }
   }
 }

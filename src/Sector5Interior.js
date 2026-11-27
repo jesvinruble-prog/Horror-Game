@@ -7,6 +7,9 @@
 
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { styleElectronicFuseModel } from './FuseManager.js';
+
+export const SECTOR5_SCRUBBER_MAX_SECONDS = 90.0;
 
 export class Sector5Interior {
   /**
@@ -48,15 +51,47 @@ export class Sector5Interior {
     this.alarmBeacon = null;
     this.fuseboxMesh = null;
 
+    // Interactive industrial wall lever beside the Sector 5 fusebox
+    this.wallLeverGroup = null;
+    this.wallLeverPivot = null;
+    this.wallLeverPulled = false;
+    this.wallLeverAnimProgress = 0;
+    this.wallLeverEngagedAge = 0;
+    this.wallLeverArmedLedMat = null;
+    this.wallLeverEngagedLedMat = null;
+    this.fuseboxWorldPos = new THREE.Vector3(400.1, 31.75, 389.2);
+    this.wallLeverWorldPos = new THREE.Vector3(398.95, 31.65, 389.24);
+
+    // 3-Fuse Master Receptacle state (Act I power restoration)
+    this.receptacleGroup = null;
+    this.receptacleWorldPos = new THREE.Vector3(401.42, 31.65, 389.24);
+    this.fuseSlots = [false, false, false];
+    this.fuseSlotVisuals = [];
+    this.fuseSlotTemplate = null;
+    this.floodlightsPowered = false;
+
+    // Safe-Room Blast Door Scrubber Panel (90s scrubber battery)
+    this.scrubberPanelGroup = null;
+    this.scrubberPanelWorldPos = new THREE.Vector3(401.95, 31.48, 411.95);
+    this.scrubberActive = false;
+    this.scrubberBatterySeconds = SECTOR5_SCRUBBER_MAX_SECONDS;
+    this.scrubberMaxSeconds = SECTOR5_SCRUBBER_MAX_SECONDS;
+    this.scrubberBatterySegmentMats = [];
+    this.scrubberStatusLedMat = null;
+    this.scrubberBlastDoorMesh = null;
+    this.scrubberDoorProgress = 0;
+
     this._buildMaterials();
     this._buildRoomShell();
     this._buildRollUpShutter();
     this._buildInteriorExitDoor();
+    this._buildSafeRoomScrubberPanel();
     this._buildPalletRacks();
     this._buildRadioactiveBarrelStaging();
     this._buildCeilingTrussesAndLighting();
     this._buildNorthBlastDoor();
     this._loadFuseboxModel();
+    this._loadReceptacleFuseTemplate();
 
     // Ensure all meshes have hardware frustum culling and bounding spheres computed
     this.group.traverse((child) => {
@@ -170,6 +205,25 @@ export class Sector5Interior {
       emissive: 0x22ee44,
       emissiveIntensity: 1.6,
       roughness: 0.3,
+    });
+
+    // 13. Cast Iron, Chrome, and Red Conduit/Grip for Sector 5 Wall Lever
+    this.castIronMat = new THREE.MeshStandardMaterial({
+      color: 0x161a20,
+      roughness: 0.55,
+      metalness: 0.65,
+    });
+
+    this.chromeMat = new THREE.MeshStandardMaterial({
+      color: 0xd1d5db,
+      roughness: 0.22,
+      metalness: 0.88,
+    });
+
+    this.redPipeMat = new THREE.MeshStandardMaterial({
+      color: 0xb91c1c,
+      roughness: 0.40,
+      metalness: 0.30,
     });
   }
 
@@ -377,6 +431,104 @@ export class Sector5Interior {
     this.group.add(doorGroup);
   }
 
+  /**
+   * Builds the Safe-Room Airlock Scrubber control panel beside the South exit door
+   * plus the overhead retractable steel blast shutter that seals the safe room for up to 90s.
+   */
+  _buildSafeRoomScrubberPanel() {
+    const halfL = this.length / 2;
+
+    // 1. Retractable steel inner blast shutter mounted above the South exit doorway
+    const shutterMat = new THREE.MeshStandardMaterial({
+      color: 0x262d38,
+      roughness: 0.45,
+      metalness: 0.78,
+    });
+    const shutterMesh = new THREE.Mesh(new THREE.BoxGeometry(1.36, 2.34, 0.14), shutterMat);
+    shutterMesh.name = 'Sector5ScrubberBlastShutter';
+    shutterMesh.position.set(0, 3.65, halfL - 0.18); // Raised overhead when unsealed; lowers to Y = 1.17 when sealed
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(1.32, 0.24, 0.16), this.hazardMat);
+    stripe.position.set(0, -0.45, 0);
+    shutterMesh.add(stripe);
+    this.group.add(shutterMesh);
+    this.scrubberBlastDoorMesh = shutterMesh;
+
+    // Overhead shutter housing box
+    const shutterBox = new THREE.Mesh(new THREE.BoxGeometry(1.62, 0.42, 0.34), this.steelMat);
+    shutterBox.position.set(0, 2.66, halfL - 0.18);
+    this.group.add(shutterBox);
+
+    // 2. Wall-mounted Scrubber Panel flush on South concrete wall beside exit door (x = +1.95, z = +11.95)
+    const panelGroup = new THREE.Group();
+    panelGroup.name = 'Sector5SafeRoomScrubberPanel';
+    panelGroup.position.set(1.95, 1.48, halfL - 0.05);
+    panelGroup.rotation.y = Math.PI; // Front face points North (-Z) into the warehouse
+
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.96, 0.20), this.castIronMat);
+    chassis.position.set(0, 0, 0);
+    panelGroup.add(chassis);
+    this.colliders.push(chassis);
+
+    const trimTop = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.03), this.hazardMat);
+    trimTop.position.set(0, 0.44, 0.11);
+    panelGroup.add(trimTop);
+
+    const trimBot = new THREE.Mesh(new THREE.BoxGeometry(0.66, 0.06, 0.03), this.hazardMat);
+    trimBot.position.set(0, -0.44, 0.11);
+    panelGroup.add(trimBot);
+
+    const signMat = this._createSignMaterial('AIRLOCK SCRUBBER', '90s SAFE SEAL [E]', '#0f172a', '#38bdf8');
+    const signMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.56, 0.18), signMat);
+    signMesh.position.set(0, 0.31, 0.115);
+    panelGroup.add(signMesh);
+
+    // Status beacon LED (Cyan/Green when active, Amber when standby, Red when depleted)
+    this.scrubberStatusLedMat = new THREE.MeshStandardMaterial({
+      color: 0x0c4a6e,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.7,
+      roughness: 0.25,
+    });
+    const statusLed = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.05, 12), this.scrubberStatusLedMat);
+    statusLed.rotation.x = Math.PI / 2;
+    statusLed.position.set(-0.20, 0.14, 0.11);
+    panelGroup.add(statusLed);
+
+    // Push-button switch & yellow guard collar
+    const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.05, 14), this.hazardMat);
+    collar.rotation.x = Math.PI / 2;
+    collar.position.set(0.10, 0.12, 0.11);
+    panelGroup.add(collar);
+
+    const pushButton = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.07, 14), this.redPipeMat);
+    pushButton.rotation.x = Math.PI / 2;
+    pushButton.position.set(0.10, 0.12, 0.13);
+    panelGroup.add(pushButton);
+
+    // 5-segment Battery Charge Meter Bar
+    this.scrubberBatterySegmentMats = [];
+    for (let i = 0; i < 5; i++) {
+      const segMat = new THREE.MeshStandardMaterial({
+        color: 0x052e16,
+        emissive: 0x22c55e,
+        emissiveIntensity: 2.0,
+        roughness: 0.25,
+      });
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.10, 0.04), segMat);
+      seg.position.set(-0.20 + i * 0.10, -0.14, 0.11);
+      panelGroup.add(seg);
+      this.scrubberBatterySegmentMats.push(segMat);
+    }
+
+    // Power conduit running vertically to floor
+    const conduit = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.02, 8), this.steelMat);
+    conduit.position.set(0, -0.98, 0);
+    panelGroup.add(conduit);
+
+    this.scrubberPanelGroup = panelGroup;
+    this.group.add(panelGroup);
+  }
+
   _buildPalletRacks() {
     // Heavy industrial 3-tier pallet racking placed flush against East wall (X: +8.2, touching wall at +9.0)
     // Zero gap behind the structure - anchored directly to the reinforced concrete wall
@@ -510,13 +662,14 @@ export class Sector5Interior {
 
   _buildRadioactiveBarrelStaging() {
     // Hazardous Waste & Bio-Radiation Receiving Staging Area
-    // Located at X: 2.5 to 5.5, Z: -6.0 to -10.0 (near the rear holding area)
+    // Positioned at X: +4.4, Z: -8.0 (World X: [402.3, 406.5], Z: [389.8, 394.2])
+    // Leaves clear floor approach directly in front of the North-wall 3-Fuse Receptacle (X: 401.42)
     const radGroup = new THREE.Group();
     radGroup.name = 'RadioactiveWasteZone';
-    radGroup.position.set(3.5, 0, -8.0);
+    radGroup.position.set(4.4, 0, -8.0);
 
     // Containment floor bund with hazard stripes
-    const bundGeo = new THREE.BoxGeometry(5.2, 0.15, 4.4);
+    const bundGeo = new THREE.BoxGeometry(4.2, 0.15, 4.4);
     const bundMesh = new THREE.Mesh(bundGeo, this.hazardMat);
     bundMesh.position.y = 0.075;
     bundMesh.receiveShadow = true;
@@ -525,7 +678,7 @@ export class Sector5Interior {
 
     // Black floor containment lining
     const linerMat = new THREE.MeshStandardMaterial({ color: 0x161a20, roughness: 0.95 });
-    const liner = new THREE.Mesh(new THREE.PlaneGeometry(4.8, 4.0), linerMat);
+    const liner = new THREE.Mesh(new THREE.PlaneGeometry(3.85, 4.0), linerMat);
     liner.rotateX(-Math.PI / 2);
     liner.position.y = 0.16;
     radGroup.add(liner);
@@ -602,7 +755,7 @@ export class Sector5Interior {
     this.group.add(radGroup);
 
     // Cache hotspot center in world coordinates for Geiger counter sensor
-    this.radHotspotWorld = new THREE.Vector3(403.5, 30.0, 392.0);
+    this.radHotspotWorld = new THREE.Vector3(404.4, 30.0, 392.0);
   }
 
 
@@ -783,13 +936,22 @@ export class Sector5Interior {
       );
     };
 
-    tryLoad(0);
+    if (typeof window === 'undefined') {
+      this._buildProceduralFusebox(fuseboxGroup);
+    } else {
+      tryLoad(0);
+    }
 
-    // Wall mounting backing panel behind the fusebox connecting it solidly to the north wall
-    // Front face at z = -10.90, flush with the back of the fusebox casing
-    const backingGeo = new THREE.BoxGeometry(2.4, 2.6, 1.1);
-    const backingMesh = new THREE.Mesh(backingGeo, this.wallConcreteMat);
-    backingMesh.position.set(0.1, 1.75, -11.45);
+    // Wall mounting backing panel behind the wall lever, fusebox, & 3-fuse receptacle
+    // Front face remains at z = -10.90, flush with backplates of all three North-wall assemblies
+    const backingMat = new THREE.MeshStandardMaterial({
+      color: 0x2f3640,
+      roughness: 0.72,
+      metalness: 0.45,
+    });
+    const backingGeo = new THREE.BoxGeometry(4.1, 2.5, 1.1);
+    const backingMesh = new THREE.Mesh(backingGeo, backingMat);
+    backingMesh.position.set(0.22, 1.7, -11.45);
     backingMesh.receiveShadow = true;
     this.group.add(backingMesh);
     this.colliders.push(backingMesh);
@@ -802,13 +964,163 @@ export class Sector5Interior {
     this.group.add(colMesh);
     this.colliders.push(colMesh);
 
-    // Dedicated high-bay task luminaire softly lighting the fusebox face
-    const taskLight = new THREE.PointLight(0xfff5e6, 0.8, 6.0, 1.5);
-    taskLight.position.set(0.1, 2.8, -10.2);
+    // Dedicated high-bay task luminaire softly lighting the fusebox, lever, & 3-fuse receptacle face
+    const taskLight = new THREE.PointLight(0xfff5e6, 1.0, 7.5, 1.5);
+    taskLight.position.set(0.15, 2.85, -10.0);
     this.group.add(taskLight);
 
     this.fuseboxMesh = fuseboxGroup;
     this.group.add(fuseboxGroup);
+
+    // Build interactive industrial wall lever directly to the left (-X) and 3-Fuse Receptacle to the right (+X)
+    this._buildWallLever();
+    this._buildThreeFuseReceptacle();
+  }
+
+  _loadReceptacleFuseTemplate() {
+    if (typeof window === 'undefined') return;
+    const loader = new GLTFLoader();
+    const urls = ['/models/electronic_fuse.glb', '/electronic_fuse.glb'];
+    const tryLoad = (idx) => {
+      if (idx >= urls.length) return;
+      loader.load(
+        urls[idx],
+        (gltf) => {
+          this.fuseSlotTemplate = gltf.scene;
+          this._upgradeReceptacleSlotFuses();
+        },
+        undefined,
+        () => tryLoad(idx + 1)
+      );
+    };
+    tryLoad(0);
+  }
+
+  _createFuseVisualForSlot() {
+    if (this.fuseSlotTemplate) {
+      const cloned = this.fuseSlotTemplate.clone(true);
+      return styleElectronicFuseModel(cloned, { targetLength: 0.42, isViewmodel: false, emissiveIntensity: 3.2 });
+    }
+    const fallback = new THREE.Group();
+    const core = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.042, 0.042, 0.24, 12),
+      new THREE.MeshStandardMaterial({
+        color: 0x22c55e,
+        emissive: 0x39ff14,
+        emissiveIntensity: 3.0,
+        roughness: 0.2,
+      })
+    );
+    core.rotation.z = Math.PI / 2;
+    fallback.add(core);
+    for (const cx of [-0.15, 0.15]) {
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.056, 0.08, 12), this.chromeMat);
+      cap.rotation.z = Math.PI / 2;
+      cap.position.x = cx;
+      fallback.add(cap);
+    }
+    return fallback;
+  }
+
+  _upgradeReceptacleSlotFuses() {
+    if (!this.fuseSlotTemplate) return;
+    this.fuseSlotVisuals.forEach((slotInfo) => {
+      while (slotInfo.fuseMount.children.length > 0) {
+        slotInfo.fuseMount.remove(slotInfo.fuseMount.children[0]);
+      }
+      slotInfo.fuseMount.add(this._createFuseVisualForSlot());
+    });
+  }
+
+  /**
+   * Builds the 3-Fuse Master Receptacle Rack directly beside the Sector 5 fusebox (+X side),
+   * holding 3 physical fuse bays that illuminate and mount electronic_fuse.glb models when inserted.
+   */
+  _buildThreeFuseReceptacle() {
+    const rackX = 1.42;
+    const rackY = 1.65;
+    const rackZ = -10.76;
+
+    const group = new THREE.Group();
+    group.name = 'Sector5MasterFuseReceptacle';
+    group.position.set(rackX, rackY, rackZ);
+
+    const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.96, 1.24, 0.06), this.steelMat);
+    backPlate.position.set(0, 0, -0.09);
+    group.add(backPlate);
+
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.84, 1.10, 0.24), this.castIronMat);
+    housing.position.set(0, 0, 0.02);
+    group.add(housing);
+    this.colliders.push(housing);
+
+    for (const ty of [-0.50, 0.50]) {
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.06, 0.03), this.hazardMat);
+      trim.position.set(0, ty, 0.15);
+      group.add(trim);
+    }
+
+    const plateMat = this._createSignMaterial('MASTER FUSE BUS', 'INSERT 3 FUSES [E]', '#0f172a', '#22c55e');
+    const plateMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.74, 0.18), plateMat);
+    plateMesh.position.set(0, 0.37, 0.155);
+    group.add(plateMesh);
+
+    const slotYOffsets = [0.16, -0.09, -0.34];
+    this.fuseSlotVisuals = [];
+
+    slotYOffsets.forEach((sy, idx) => {
+      const bay = new THREE.Group();
+      bay.name = `FuseSlot_${idx}`;
+      bay.position.set(0, sy, 0.14);
+
+      const recess = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.15, 0.05), this.darkMetalMat);
+      recess.position.set(-0.04, 0, 0);
+      bay.add(recess);
+
+      // Left & right copper clip contacts
+      const clipMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.3, metalness: 0.85 });
+      for (const cx of [-0.24, 0.16]) {
+        const clip = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, 0.09), clipMat);
+        clip.position.set(cx, 0, 0.03);
+        bay.add(clip);
+      }
+
+      // Status LED per slot (red -> bright green)
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: 0x7f1d1d,
+        emissive: 0xef4444,
+        emissiveIntensity: 1.8,
+        roughness: 0.25,
+      });
+      const led = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.04, 10), ledMat);
+      led.rotation.x = Math.PI / 2;
+      led.position.set(0.30, 0, 0.02);
+      bay.add(led);
+
+      // Fuse mount inside bay (hidden until inserted)
+      const fuseMount = new THREE.Group();
+      fuseMount.position.set(-0.04, 0, 0.05);
+      fuseMount.visible = false;
+      fuseMount.add(this._createFuseVisualForSlot());
+      bay.add(fuseMount);
+
+      group.add(bay);
+      this.fuseSlotVisuals.push({ bay, ledMat, fuseMount });
+    });
+
+    // Armored red conduit linking fusebox right side to 3-fuse receptacle
+    const linkPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.65, 10), this.redPipeMat);
+    linkPipe.rotation.z = Math.PI / 2;
+    linkPipe.position.set(0.84, rackY - 0.18, -10.82);
+    this.group.add(linkPipe);
+
+    const dropH = rackY - 0.55;
+    const dropPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, dropH, 10), this.redPipeMat);
+    dropPipe.position.set(rackX, dropH / 2, -10.82);
+    this.group.add(dropPipe);
+
+    this.receptacleGroup = group;
+    this.group.add(group);
   }
 
   _buildProceduralFusebox(group) {
@@ -819,8 +1131,356 @@ export class Sector5Interior {
     group.add(boxBody);
   }
 
+  _createSignMaterial(title, subtitle = '', bgHex = '#0f172a', accentHex = '#facc15') {
+    if (typeof document === 'undefined') {
+      return new THREE.MeshStandardMaterial({ color: bgHex, roughness: 0.45, metalness: 0.2 });
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 192;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = bgHex;
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      ctx.strokeStyle = accentHex;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+
+      ctx.fillStyle = accentHex;
+      ctx.font = 'bold 42px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, canvas.width / 2, subtitle ? 88 : 112);
+
+      if (subtitle) {
+        ctx.fillStyle = '#e2e8f0';
+        ctx.font = 'bold 26px monospace';
+        ctx.fillText(subtitle, canvas.width / 2, 142);
+      }
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({
+      map: tex,
+      roughness: 0.42,
+      metalness: 0.15,
+    });
+  }
+
   /**
-   * Animation update loop for Sector 5 interior (fluorescent flicker, radioactive pulse, door aura).
+   * Builds an interactive heavy industrial wall breaker lever on the North wall
+   * directly beside the Sector 5 fusebox. Pressing [E] pulls it smoothly downward.
+   */
+  _buildWallLever() {
+    const leverX = -1.05; // Directly to the left (-X) of Sector5WallFusebox (X = +0.10)
+    const leverY = 1.65;  // Chest/eye height (World Y = 31.65)
+    const leverZ = -10.76; // Mounted flush on front face (z = -10.90) of backingMesh, facing +Z
+
+    this.wallLeverGroup = new THREE.Group();
+    this.wallLeverGroup.name = 'Sector5WallLeverAssembly';
+    this.wallLeverGroup.position.set(leverX, leverY, leverZ);
+
+    // 1. Cast-iron switchgear housing + rear mounting plate
+    const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.82, 1.22, 0.06), this.steelMat);
+    backPlate.position.set(0, 0, -0.09);
+    this.wallLeverGroup.add(backPlate);
+
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(0.66, 1.08, 0.24), this.castIronMat);
+    housing.position.set(0, 0, 0.02);
+    this.wallLeverGroup.add(housing);
+    this.colliders.push(housing);
+
+    // Yellow hazard trim top & bottom on front (+Z) face
+    for (const ty of [-0.49, 0.49]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.07, 0.03), this.hazardMat);
+      strip.position.set(0, ty, 0.15);
+      this.wallLeverGroup.add(strip);
+    }
+
+    // Faceplate label facing +Z cleanly above indicator lamps & lever throw arc
+    const plateMat = this._createSignMaterial('MAIN BREAKER', 'PRESS [E] TO PULL DOWN', '#0f172a', '#facc15');
+    const plateMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.54, 0.17), plateMat);
+    plateMesh.position.set(0, 0.37, 0.155);
+    this.wallLeverGroup.add(plateMesh);
+
+    // Armed (Red) & Engaged (Green) Indicator Lamps cleanly above the UP T-bar grip arc
+    this.wallLeverArmedLedMat = new THREE.MeshStandardMaterial({
+      color: 0x7f1d1d,
+      emissive: 0xef4444,
+      emissiveIntensity: 2.2,
+      roughness: 0.25,
+    });
+    this.wallLeverEngagedLedMat = new THREE.MeshStandardMaterial({
+      color: 0x052e16,
+      emissive: 0x22c55e,
+      emissiveIntensity: 0.15,
+      roughness: 0.3,
+    });
+
+    const redLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.06, 12), this.wallLeverArmedLedMat);
+    redLamp.rotation.x = Math.PI / 2;
+    redLamp.position.set(-0.16, 0.22, 0.15);
+    this.wallLeverGroup.add(redLamp);
+
+    const greenLamp = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.042, 0.06, 12), this.wallLeverEngagedLedMat);
+    greenLamp.rotation.x = Math.PI / 2;
+    greenLamp.position.set(0.16, 0.22, 0.15);
+    this.wallLeverGroup.add(greenLamp);
+
+    // Mechanical vertical slot plate on lower housing front face (+Z)
+    const slotPlate = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.42, 0.04), this.steelMat);
+    slotPlate.position.set(0, -0.19, 0.145);
+    this.wallLeverGroup.add(slotPlate);
+
+    // 2. Pivoting Lever Handle Arm facing +Z: starts UP & OUT (+0.78 rad), sweeps DOWN & OUT (+2.20 rad) on [E]
+    this.wallLeverPivot = new THREE.Group();
+    this.wallLeverPivot.name = 'Sector5WallLeverPivot';
+    this.wallLeverPivot.position.set(0, -0.19, 0.17);
+    this.wallLeverPivot.rotation.x = 0.78;
+
+    const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.070, 0.070, 0.14, 12), this.chromeMat);
+    hub.rotation.z = Math.PI / 2;
+    this.wallLeverPivot.add(hub);
+
+    const armShaft = new THREE.Mesh(new THREE.CylinderGeometry(0.030, 0.034, 0.40, 10), this.chromeMat);
+    armShaft.position.set(0, 0.20, 0);
+    this.wallLeverPivot.add(armShaft);
+
+    // Bright red T-bar grip handle at tip of lever
+    const tGrip = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.32, 12), this.redPipeMat);
+    tGrip.rotation.z = Math.PI / 2;
+    tGrip.position.set(0, 0.40, 0);
+    this.wallLeverPivot.add(tGrip);
+
+    this.wallLeverGroup.add(this.wallLeverPivot);
+    this.group.add(this.wallLeverGroup);
+
+    // 3. Horizontal armored red conduit coupling wall lever directly into Sector 5 fusebox casing
+    const linkStartX = leverX + 0.33; // Right side of lever housing (-0.72)
+    const linkEndX = -0.45;           // Left edge of fusebox cabinet
+    const linkLen = linkEndX - linkStartX;
+    const horizPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, linkLen + 0.14, 10), this.redPipeMat);
+    horizPipe.rotation.z = Math.PI / 2;
+    horizPipe.position.set((linkStartX + linkEndX) / 2, leverY - 0.18, -10.82);
+    this.group.add(horizPipe);
+
+    // Vertical floor conduit running down from bottom of lever housing to warehouse floor + floor flange
+    const dropH = leverY - 0.54;
+    const dropPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, dropH, 10), this.redPipeMat);
+    dropPipe.position.set(leverX, dropH / 2, -10.82);
+    this.group.add(dropPipe);
+
+    const floorFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.13, 0.08, 12), this.steelMat);
+    floorFlange.position.set(leverX, 0.04, -10.82);
+    this.group.add(floorFlange);
+  }
+
+  get insertedFuseCount() {
+    return this.fuseSlots.filter(Boolean).length;
+  }
+
+  /**
+   * Inserts a fuse into a specific receptacle bay (0..2) and lights up its status LED & 3D fuse mesh.
+   * @param {number} slotIndex
+   * @returns {boolean}
+   */
+  insertFuseInSlot(slotIndex) {
+    if (slotIndex < 0 || slotIndex >= this.fuseSlots.length) return false;
+    if (this.fuseSlots[slotIndex]) return false;
+
+    this.fuseSlots[slotIndex] = true;
+    const visual = this.fuseSlotVisuals[slotIndex];
+    if (visual) {
+      visual.fuseMount.visible = true;
+      visual.ledMat.color.setHex(0x052e16);
+      visual.ledMat.emissive.setHex(0x22c55e);
+      visual.ledMat.emissiveIntensity = 2.8;
+    }
+    this._syncAct1FloodlightState();
+    return true;
+  }
+
+  /**
+   * Inserts into the next empty fuse slot on the Master Fuse Receptacle.
+   * @returns {number} slot index inserted, or -1 if already full
+   */
+  insertNextFuse() {
+    const nextIdx = this.fuseSlots.findIndex((filled) => !filled);
+    if (nextIdx === -1) return -1;
+    this.insertFuseInSlot(nextIdx);
+    return nextIdx;
+  }
+
+  /**
+   * Sets exact count of populated fuse slots (0..3).
+   * @param {number} count
+   */
+  setFuseSlotsFilled(count) {
+    const clamped = Math.max(0, Math.min(3, Math.floor(count)));
+    for (let i = 0; i < 3; i++) {
+      const active = i < clamped;
+      this.fuseSlots[i] = active;
+      const visual = this.fuseSlotVisuals[i];
+      if (visual) {
+        visual.fuseMount.visible = active;
+        visual.ledMat.color.setHex(active ? 0x052e16 : 0x7f1d1d);
+        visual.ledMat.emissive.setHex(active ? 0x22c55e : 0xef4444);
+        visual.ledMat.emissiveIntensity = active ? 2.8 : 1.8;
+      }
+    }
+    this._syncAct1FloodlightState();
+  }
+
+  _syncAct1FloodlightState() {
+    const prev = this.floodlightsPowered;
+    this.floodlightsPowered = this.wallLeverPulled && this.insertedFuseCount >= 3;
+    if (this.floodlightsPowered !== prev && typeof this.onFloodlightsPoweredChange === 'function') {
+      this.onFloodlightsPoweredChange(this.floodlightsPowered);
+    }
+  }
+
+  /**
+   * Exposes Act I power restoration state linking the 3-Fuse Receptacle + Main Breaker Lever
+   * to the exterior Yard Floodlight Towers.
+   */
+  getAct1PowerState() {
+    const fusesInserted = this.insertedFuseCount;
+    return {
+      fusesInserted,
+      requiredFuses: 3,
+      allFusesInserted: fusesInserted >= 3,
+      leverPulled: this.wallLeverPulled,
+      yardFloodlightsActive: this.floodlightsPowered,
+    };
+  }
+
+  /**
+   * Triggers the Sector 5 wall lever to pull smoothly downward.
+   * Ties directly into Act I power restoration once all 3 fuses are socketed.
+   * @returns {boolean} true if triggered now, false if already pulled
+   */
+  triggerWallLever() {
+    if (this.wallLeverPulled) return false;
+    this.wallLeverPulled = true;
+    if (this.wallLeverArmedLedMat) {
+      this.wallLeverArmedLedMat.emissiveIntensity = 0.15;
+    }
+    if (this.wallLeverEngagedLedMat) {
+      this.wallLeverEngagedLedMat.emissiveIntensity = 2.6;
+    }
+    this._syncAct1FloodlightState();
+    return true;
+  }
+
+  /**
+   * Checks whether player is close enough to either the wall lever or Sector 5 fusebox to press [E].
+   * @param {THREE.Vector3} playerWorldPos
+   * @returns {boolean}
+   */
+  isNearWallLever(playerWorldPos) {
+    const distLever = Math.hypot(
+      playerWorldPos.x - this.wallLeverWorldPos.x,
+      playerWorldPos.z - this.wallLeverWorldPos.z
+    );
+    const distFusebox = Math.hypot(
+      playerWorldPos.x - this.fuseboxWorldPos.x,
+      playerWorldPos.z - this.fuseboxWorldPos.z
+    );
+    return distLever < 2.8 || distFusebox < 2.25;
+  }
+
+  /**
+   * Checks whether player is within interaction range of the 3-Fuse Master Receptacle.
+   * @param {THREE.Vector3} playerWorldPos
+   * @returns {boolean}
+   */
+  isNearFuseReceptacle(playerWorldPos) {
+    const distReceptacle = Math.hypot(
+      playerWorldPos.x - this.receptacleWorldPos.x,
+      playerWorldPos.z - this.receptacleWorldPos.z
+    );
+    const distFusebox = Math.hypot(
+      playerWorldPos.x - this.fuseboxWorldPos.x,
+      playerWorldPos.z - this.fuseboxWorldPos.z
+    );
+    return distReceptacle < 2.5 || distFusebox < 2.25;
+  }
+
+  /**
+   * Checks whether player is within interaction range of the Safe-Room Airlock Scrubber panel.
+   * @param {THREE.Vector3} playerWorldPos
+   * @returns {boolean}
+   */
+  isNearScrubberPanel(playerWorldPos) {
+    const dist = Math.hypot(
+      playerWorldPos.x - this.scrubberPanelWorldPos.x,
+      playerWorldPos.z - this.scrubberPanelWorldPos.z
+    );
+    return dist < 2.4;
+  }
+
+  /**
+   * Toggles the Sector 5 Safe-Room Blast Door seal & 90-second scrubber battery.
+   * @returns {{ active: boolean, batterySeconds: number, changed: boolean }}
+   */
+  toggleSafeRoomScrubber() {
+    if (!this.scrubberActive && this.scrubberBatterySeconds <= 0) {
+      return { active: false, batterySeconds: 0, changed: false };
+    }
+    this.scrubberActive = !this.scrubberActive;
+    this._syncScrubberVisuals();
+    return {
+      active: this.scrubberActive,
+      batterySeconds: this.scrubberBatterySeconds,
+      changed: true,
+    };
+  }
+
+  getSafeRoomScrubberState() {
+    return {
+      active: this.scrubberActive,
+      batterySeconds: this.scrubberBatterySeconds,
+      maxSeconds: this.scrubberMaxSeconds,
+      batteryRatio: Math.max(0, Math.min(1, this.scrubberBatterySeconds / this.scrubberMaxSeconds)),
+    };
+  }
+
+  _syncScrubberVisuals() {
+    const ratio = Math.max(0, Math.min(1, this.scrubberBatterySeconds / this.scrubberMaxSeconds));
+    const litCount = Math.ceil(ratio * this.scrubberBatterySegmentMats.length);
+    this.scrubberBatterySegmentMats.forEach((mat, idx) => {
+      const lit = idx < litCount && this.scrubberBatterySeconds > 0;
+      if (!lit) {
+        mat.emissive.setHex(0x7f1d1d);
+        mat.emissiveIntensity = 0.12;
+      } else if (ratio <= 0.25) {
+        mat.emissive.setHex(0xef4444);
+        mat.emissiveIntensity = 2.4;
+      } else if (ratio <= 0.55) {
+        mat.emissive.setHex(0xf59e0b);
+        mat.emissiveIntensity = 2.1;
+      } else {
+        mat.emissive.setHex(0x22c55e);
+        mat.emissiveIntensity = 2.0;
+      }
+    });
+
+    if (this.scrubberStatusLedMat) {
+      if (this.scrubberBatterySeconds <= 0) {
+        this.scrubberStatusLedMat.emissive.setHex(0xef4444);
+        this.scrubberStatusLedMat.emissiveIntensity = 1.6;
+      } else if (this.scrubberActive) {
+        this.scrubberStatusLedMat.emissive.setHex(0x22c55e);
+        this.scrubberStatusLedMat.emissiveIntensity = 2.8;
+      } else {
+        this.scrubberStatusLedMat.emissive.setHex(0x38bdf8);
+        this.scrubberStatusLedMat.emissiveIntensity = 0.7;
+      }
+    }
+  }
+
+  /**
+   * Animation update loop for Sector 5 interior (fluorescent flicker, radioactive pulse, door aura, scrubber battery).
    * @param {number} delta
    * @param {number} time
    */
@@ -845,6 +1505,38 @@ export class Sector5Interior {
     // 3. Radioactive coolant pulsing aura
     if (this.radBarrelLight) {
       this.radBarrelLight.intensity = 1.0 + 0.35 * Math.sin(time * 4.5);
+    }
+
+    // 4. Smooth downward mechanical sweep of the Sector 5 wall lever when triggered
+    if (this.wallLeverPivot) {
+      if (this.wallLeverPulled && this.wallLeverAnimProgress < 1.0) {
+        this.wallLeverAnimProgress = Math.min(1.0, this.wallLeverAnimProgress + delta * 3.2);
+      } else if (this.wallLeverPulled && this.wallLeverAnimProgress >= 1.0) {
+        this.wallLeverEngagedAge += delta;
+      }
+      // Ease-out cubic sweep from +0.78 rad (UP & OUT +Z) down to +2.20 rad (DOWN & OUT +Z)
+      const t = this.wallLeverAnimProgress;
+      const eased = 1 - Math.pow(1 - t, 3);
+      this.wallLeverPivot.rotation.x = THREE.MathUtils.lerp(0.78, 2.20, eased);
+    }
+
+    // 5. Safe-Room Scrubber 90s battery drain & overhead blast shutter animation
+    if (this.scrubberActive && this.scrubberBatterySeconds > 0) {
+      this.scrubberBatterySeconds = Math.max(0, this.scrubberBatterySeconds - delta);
+      if (this.scrubberBatterySeconds <= 0) {
+        this.scrubberActive = false;
+      }
+      this._syncScrubberVisuals();
+    }
+    if (this.scrubberBlastDoorMesh) {
+      const targetProgress = this.scrubberActive ? 1.0 : 0.0;
+      const step = delta * 3.5;
+      if (this.scrubberDoorProgress < targetProgress) {
+        this.scrubberDoorProgress = Math.min(targetProgress, this.scrubberDoorProgress + step);
+      } else if (this.scrubberDoorProgress > targetProgress) {
+        this.scrubberDoorProgress = Math.max(targetProgress, this.scrubberDoorProgress - step);
+      }
+      this.scrubberBlastDoorMesh.position.y = THREE.MathUtils.lerp(3.65, 1.17, this.scrubberDoorProgress);
     }
   }
 

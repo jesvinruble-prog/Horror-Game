@@ -7,6 +7,8 @@
 import * as THREE from 'three';
 import { ROOM4_CONFIG, isPointInRoom4Crater } from './Room4Interior.js';
 import { ROOM2_CONFIG, isPointInRoom2Water, getRoom2NoiseRadius } from './Room2Interior.js';
+import { isPointInTurbineFloodZone } from './TurbineInterior.js';
+import { isPointOnExteriorGravel, getExteriorFootstepNoiseRadius } from './ExteriorProps.js';
 
 export class PlayerController {
   constructor(camera, domElement, mapLoader, audioManager) {
@@ -72,6 +74,7 @@ export class PlayerController {
     // Footstep distance tracker
     this.footstepDistance = 0.0;
     this.lastGroundMesh = null;
+    this._wasInWater = false;
 
     // Raycaster for floor snapping
     this.floorRaycaster = new THREE.Raycaster();
@@ -266,9 +269,18 @@ export class PlayerController {
    * @param {number} t - Interpolation alpha (1.0 = instant snap)
    */
   lookAt(targetPos, t = 1.0) {
-    const dir = new THREE.Vector3().subVectors(targetPos, this.camera.position).normalize();
-    const targetPitch = Math.asin(dir.y);
-    const targetYaw = Math.atan2(-dir.x, -dir.z);
+    const dir = new THREE.Vector3().subVectors(targetPos, this.camera.position);
+    const lenSq = dir.lengthSq();
+    if (lenSq < 1e-6) return;
+    dir.multiplyScalar(1 / Math.sqrt(lenSq));
+
+    const maxPitch = Math.PI / 2 - 0.05;
+    const targetPitch = Math.max(
+      -maxPitch,
+      Math.min(maxPitch, Math.asin(Math.max(-1, Math.min(1, dir.y))))
+    );
+    const horizSq = dir.x * dir.x + dir.z * dir.z;
+    const targetYaw = horizSq > 1e-5 ? Math.atan2(-dir.x, -dir.z) : this.yaw;
 
     if (t >= 1.0) {
       this.pitch = targetPitch;
@@ -420,38 +432,77 @@ export class PlayerController {
       const distStep = Math.hypot(moveX, moveZ);
       this.footstepDistance += distStep;
 
-      const stepInterval = isSprinting ? 1.45 : this.isCrouched ? 2.8 : 2.1;
-      if (this.footstepDistance >= stepInterval) {
-        this.footstepDistance = 0;
-        const isCatwalk = this.mapLoader.isCatwalkSurface(this.lastGroundMesh);
-        const waterInfo = (this.isInsideRoom2 && !isCatwalk)
-          ? isPointInRoom2Water(this.position.x, this.position.z, this.position.y)
-          : { inWater: false, depth: 0, zoneName: null };
+      const isCatwalk = this.mapLoader.isCatwalkSurface(this.lastGroundMesh);
+      const isExterior =
+        !this.isInsideSector5 &&
+        !this.isInsideReactor &&
+        !this.isInsideSector3 &&
+        !this.isInsideRoom4 &&
+        !this.isInsideRoom2;
 
-        if (waterInfo.inWater) {
+      const room2Water = (this.isInsideRoom2 && !isCatwalk)
+        ? isPointInRoom2Water(this.position.x, this.position.z, this.position.y)
+        : { inWater: false, depth: 0, zoneName: null };
+
+      const turbineFlooded = (this.isInsideSector3 && !isCatwalk)
+        ? isPointInTurbineFloodZone(this.position.x, this.position.z, this.position.y)
+        : false;
+
+      const inWater = room2Water.inWater || turbineFlooded;
+      const enteredWaterStep = inWater && !this._wasInWater && this.footstepDistance >= 0.25;
+      this._wasInWater = inWater;
+
+      const stepInterval = isSprinting ? 1.45 : this.isCrouched ? 2.8 : 2.1;
+      if (this.footstepDistance >= stepInterval || enteredWaterStep) {
+        this.footstepDistance = 0;
+        const waterZoneName = room2Water.inWater
+          ? room2Water.zoneName
+          : (turbineFlooded ? 'TurbineEastFloodZone' : null);
+
+        const gravelInfo = isExterior
+          ? isPointOnExteriorGravel(this.position.x, this.position.z)
+          : { onGravel: false, zoneName: null };
+
+        if (inWater) {
           if (typeof this.audioManager.playWaterSplash === 'function') {
             this.audioManager.playWaterSplash(isSprinting, this.isCrouched);
           } else {
             this.audioManager.playFootstep(isSprinting, false);
           }
-          if (this.mapLoader.room2Interior && typeof this.mapLoader.room2Interior.spawnFootstepRipple === 'function') {
+          if (room2Water.inWater && this.mapLoader.room2Interior && typeof this.mapLoader.room2Interior.spawnFootstepRipple === 'function') {
             this.mapLoader.room2Interior.spawnFootstepRipple(this.position.x, this.position.z);
+          }
+          if (turbineFlooded && this.mapLoader.turbineInterior && typeof this.mapLoader.turbineInterior.spawnFootstepRipple === 'function') {
+            this.mapLoader.turbineInterior.spawnFootstepRipple(this.position.x, this.position.z);
+          }
+        } else if (gravelInfo.onGravel) {
+          if (typeof this.audioManager.playGravelFootstep === 'function') {
+            this.audioManager.playGravelFootstep(isSprinting, this.isCrouched);
+          } else {
+            this.audioManager.playFootstep(isSprinting, false);
           }
         } else {
           this.audioManager.playFootstep(isSprinting, isCatwalk);
         }
 
-        const noiseRadius = getRoom2NoiseRadius(isSprinting, this.isCrouched, waterInfo.inWater);
+        const noiseRadius = isExterior
+          ? getExteriorFootstepNoiseRadius(isSprinting, this.isCrouched, gravelInfo.onGravel)
+          : getRoom2NoiseRadius(isSprinting, this.isCrouched, inWater);
+        const noiseType = inWater
+          ? 'water_splash'
+          : (gravelInfo.onGravel ? 'gravel_crunch' : (isCatwalk ? 'catwalk_step' : 'footstep'));
+
         this.lastNoiseEvent = {
-          type: waterInfo.inWater ? 'water_splash' : (isCatwalk ? 'catwalk_step' : 'footstep'),
+          type: noiseType,
           radius: noiseRadius,
           x: this.position.x,
           y: this.position.y,
           z: this.position.z,
-          zoneName: waterInfo.zoneName,
+          zoneName: waterZoneName || gravelInfo.zoneName,
           isSprinting,
           isCrouched: this.isCrouched,
-          inWater: waterInfo.inWater,
+          inWater,
+          onGravel: gravelInfo.onGravel,
           timestamp: Date.now(),
         };
         if (typeof window !== 'undefined' && typeof CustomEvent !== 'undefined') {
@@ -548,9 +599,9 @@ export class PlayerController {
       }
 
       // b) Radioactive Waste Drum Staging Bund Hitbox (near rear)
-      // Bund center at (403.5, 392.0), width 5.2 (X: [400.9, 406.1]), depth 4.4 (Z: [389.8, 394.2])
-      const radMinX = 400.9 - radius;
-      const radMaxX = 406.1 + radius;
+      // Bund center at (404.4, 392.0), width 4.2 (X: [402.3, 406.5]), depth 4.4 (Z: [389.8, 394.2])
+      const radMinX = 402.3 - radius;
+      const radMaxX = 406.5 + radius;
       const radMinZ = 389.8 - radius;
       const radMaxZ = 394.2 + radius;
 
@@ -558,8 +609,8 @@ export class PlayerController {
         return true; // Collision with radioactive staging bund & barrels!
       }
 
-      // c) Sector 5 North Wall Fusebox (X: 400.1, Z: 389.2)
-      if (targetX >= 399.2 && targetX <= 401.0 && targetZ <= 389.8) {
+      // c) Sector 5 North Wall Lever, Fusebox & 3-Fuse Receptacle (X: 398.17..402.27, Z: 389.2)
+      if (targetX >= 398.2 && targetX <= 402.3 && targetZ <= 389.8) {
         return true;
       }
     }

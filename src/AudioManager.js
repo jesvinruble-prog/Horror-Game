@@ -227,7 +227,7 @@ export class AudioManager {
     if (!this.ctx || !this.isUnlocked) return;
 
     const now = this.ctx.currentTime;
-    const vol = isSprinting ? 1.35 : isCrouched ? 0.45 : 0.90;
+    const vol = isSprinting ? 1.45 : isCrouched ? 0.50 : 1.05;
     const sprayDur = isSprinting ? 0.34 : isCrouched ? 0.14 : 0.24;
 
     // 1. Wet boot-in-water hollow thump
@@ -237,7 +237,7 @@ export class AudioManager {
     thump.frequency.exponentialRampToValueAtTime(38, now + 0.12);
 
     const thumpGain = this.ctx.createGain();
-    thumpGain.gain.setValueAtTime(0.32 * vol, now);
+    thumpGain.gain.setValueAtTime(0.36 * vol, now);
     thumpGain.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
 
     thump.connect(thumpGain);
@@ -260,7 +260,7 @@ export class AudioManager {
 
       const nGain = this.ctx.createGain();
       nGain.gain.setValueAtTime(0.01, now);
-      nGain.gain.linearRampToValueAtTime(0.36 * vol, now + 0.02);
+      nGain.gain.linearRampToValueAtTime(0.42 * vol, now + 0.02);
       nGain.gain.exponentialRampToValueAtTime(0.001, now + sprayDur);
 
       src.connect(filter);
@@ -282,7 +282,7 @@ export class AudioManager {
 
       const pGain = this.ctx.createGain();
       pGain.gain.setValueAtTime(0.001, startAt);
-      pGain.gain.linearRampToValueAtTime(0.11 * vol, startAt + 0.01);
+      pGain.gain.linearRampToValueAtTime(0.14 * vol, startAt + 0.01);
       pGain.gain.exponentialRampToValueAtTime(0.001, startAt + 0.055);
 
       pip.connect(pGain);
@@ -290,6 +290,120 @@ export class AudioManager {
       pip.start(startAt);
       pip.stop(startAt + 0.06);
     }
+  }
+
+  /**
+   * 2c. Coarse gravel crunch footstep synthesis for exterior substation & path zones.
+   * Produces layered high-bandpass pebble scatter bursts.
+   * @param {boolean} isSprinting
+   * @param {boolean} isCrouched
+   */
+  playGravelFootstep(isSprinting = false, isCrouched = false) {
+    if (!this.ctx || !this.isUnlocked) return;
+
+    const now = this.ctx.currentTime;
+    const vol = isSprinting ? 1.25 : isCrouched ? 0.35 : 0.85;
+    const dur = isSprinting ? 0.16 : 0.12;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(isSprinting ? 120 : 90, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.08);
+
+    const oscGain = this.ctx.createGain();
+    oscGain.gain.setValueAtTime(0.24 * vol, now);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+
+    osc.connect(oscGain);
+    oscGain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.095);
+
+    const noiseBuf = this._createWhiteNoiseBuffer(dur);
+    if (noiseBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = noiseBuf;
+
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(2100 + Math.random() * 650, now);
+      bp.Q.setValueAtTime(1.1, now);
+
+      const nGain = this.ctx.createGain();
+      nGain.gain.setValueAtTime(0.01, now);
+      nGain.gain.linearRampToValueAtTime(0.30 * vol, now + 0.012);
+      nGain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      src.connect(bp);
+      bp.connect(nGain);
+      nGain.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + dur + 0.01);
+    }
+  }
+
+  /**
+   * 2d. High-voltage arc stun panel discharge sound.
+   */
+  playStunShock() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    const snapBuf = this._createWhiteNoiseBuffer(0.22);
+    if (snapBuf) {
+      const src = this.ctx.createBufferSource();
+      src.buffer = snapBuf;
+      const hp = this.ctx.createBiquadFilter();
+      hp.type = 'bandpass';
+      hp.frequency.setValueAtTime(2800, now);
+      hp.Q.setValueAtTime(2.0, now);
+
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.55, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
+
+      src.connect(hp);
+      hp.connect(g);
+      g.connect(this.masterGain);
+      src.start(now);
+      src.stop(now + 0.23);
+    }
+
+    const buzz = this.ctx.createOscillator();
+    buzz.type = 'sawtooth';
+    buzz.frequency.setValueAtTime(120, now);
+    buzz.frequency.exponentialRampToValueAtTime(55, now + 0.35);
+
+    const bGain = this.ctx.createGain();
+    bGain.gain.setValueAtTime(0.32, now);
+    bGain.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+
+    buzz.connect(bGain);
+    bGain.connect(this.masterGain);
+    buzz.start(now);
+    buzz.stop(now + 0.36);
+  }
+
+  /**
+   * 2e. Metallic valve wheel ratchet click / lock sound.
+   */
+  playValveTurn() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+
+    const osc = this.ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(540 + Math.random() * 90, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.07);
+
+    const gain = this.ctx.createGain();
+    gain.gain.setValueAtTime(0.16, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+
+    osc.connect(gain);
+    gain.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.08);
   }
 
   /**

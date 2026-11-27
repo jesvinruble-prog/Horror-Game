@@ -4,6 +4,7 @@ import * as THREE from 'three';
 import {
   FuseManager,
   FUSE_ROOM_POOLS,
+  findFuseWarpStandPosition,
   selectRandomRoomFuses,
   styleElectronicFuseModel,
   styleDroppedFlashlightModel,
@@ -348,4 +349,137 @@ test('FuseManager swaps uploaded fuse & uploaded flashlight models cleanly betwe
     fm.droppedFuses[0].mesh.getObjectByName('UploadedFuseWorldMesh'),
     'Ground dropped fuse must render uploaded electronic_fuse.glb'
   );
+});
+
+test('getFuseWarpTargets exposes the 3 room fuses and findFuseWarpStandPosition resolves clear stand positions for every hiding spot', () => {
+  const prevDocument = globalThis.document;
+  if (typeof prevDocument === 'undefined') {
+    const canvasObj = { width: 256, height: 256 };
+    const mockCtx = new Proxy(
+      {
+        canvas: canvasObj,
+        fillStyle: '',
+        strokeStyle: '',
+        lineWidth: 1,
+        font: '',
+        textAlign: '',
+        createLinearGradient: () => ({ addColorStop: () => {} }),
+        createRadialGradient: () => ({ addColorStop: () => {} }),
+        measureText: () => ({ width: 200 }),
+      },
+      {
+        get(target, prop) {
+          if (prop in target) return target[prop];
+          return () => {};
+        },
+      }
+    );
+    canvasObj.getContext = () => mockCtx;
+    globalThis.document = {
+      createElement: () => ({ ...canvasObj, getContext: () => mockCtx }),
+    };
+  }
+
+  try {
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera();
+    const fm = new FuseManager(scene, camera, { playFlashlightClick: () => {} });
+
+    const targets = fm.getFuseWarpTargets();
+    assert.equal(targets.length, 3);
+    assert.deepEqual(
+      targets.map((t) => t.roomKey),
+      ['reactorContainment', 'auxiliaryPumpHouse', 'turbineHall']
+    );
+    targets.forEach((t, idx) => {
+      assert.ok(t.pos.distanceTo(fm.uncollectedFuses[idx].position) < 0.001);
+      assert.equal(t.collected, false);
+    });
+
+    // Build all 3 interiors and verify findFuseWarpStandPosition for every single candidate spot
+    const worldScene = new THREE.Scene();
+    const colliders = [];
+    new ReactorInterior(worldScene, colliders);
+    new Room2Interior(worldScene, colliders);
+    new TurbineInterior(worldScene, colliders);
+    worldScene.updateMatrixWorld(true);
+
+    const mockMapLoader = {
+      playerSpawn: new THREE.Vector3(0, 0, 0),
+      colliders,
+      isCatwalkSurface: () => false,
+    };
+    const controller = new PlayerController(camera, null, mockMapLoader, { playFootstep: () => {} });
+    const ray = new THREE.Raycaster();
+    const downDir = new THREE.Vector3(0, -1, 0);
+
+    const verifyPool = (roomKey, roomFlag) => {
+      controller.isInsideSector5 = false;
+      controller.isInsideReactor = roomFlag === 'reactor';
+      controller.isInsideRoom2 = roomFlag === 'room2';
+      controller.isInsideSector3 = roomFlag === 'turbine';
+      controller.isInsideRoom4 = false;
+
+      for (const candidate of FUSE_ROOM_POOLS[roomKey].candidates) {
+        const fuseVec = new THREE.Vector3(candidate.x, candidate.y, candidate.z);
+
+        const standPos = findFuseWarpStandPosition(
+          fuseVec,
+          roomKey,
+          (px, pz, py) => {
+            controller.position.set(px, py, pz);
+            return (
+              controller._checkCollision(px, pz) ||
+              controller._checkCollision(px + 0.04, pz) ||
+              controller._checkCollision(px - 0.04, pz) ||
+              controller._checkCollision(px, pz + 0.04) ||
+              controller._checkCollision(px, pz - 0.04)
+            );
+          },
+          (px, pz, py) => {
+            ray.set(new THREE.Vector3(px, py + 1.2, pz), downDir);
+            ray.near = 0;
+            ray.far = 3.0;
+            const hits = ray.intersectObjects(colliders, true)
+              .filter((h) => !(h.object && h.object.userData && h.object.userData.isRailingBarrier));
+            return hits.length > 0 ? hits[0].point.y : null;
+          },
+          (px, pz, py, targetPos) => {
+            const origin = new THREE.Vector3(px, py + 1.05, pz);
+            const dir = new THREE.Vector3(targetPos.x - px, (targetPos.y + 0.12) - origin.y, targetPos.z - pz);
+            const d = dir.length();
+            if (d < 0.15) return true;
+            dir.multiplyScalar(1 / d);
+            ray.set(origin, dir);
+            ray.near = 0.05;
+            ray.far = Math.max(0.1, d - 0.12);
+            const hits = ray.intersectObjects(colliders, true)
+              .filter((h) => !(h.object && h.object.userData && h.object.userData.isWalkableStep));
+            return hits.length === 0;
+          }
+        );
+
+        const dist = standPos.distanceTo(fuseVec);
+        assert.ok(
+          dist < 2.3,
+          `Warp stand position for ${roomKey} (${candidate.spot}) must be within 2.3m pickup range, got ${dist.toFixed(2)}m`
+        );
+        const expectedFloor = roomKey === 'reactorContainment' ? 30.1 : Math.max(29.68, candidate.y - 0.06);
+        assert.ok(
+          Math.abs(standPos.y - expectedFloor) < 0.35,
+          `Warp stand Y for ${roomKey} (${candidate.spot}) must match level ${expectedFloor}, got ${standPos.y}`
+        );
+      }
+    };
+
+    verifyPool('reactorContainment', 'reactor');
+    verifyPool('auxiliaryPumpHouse', 'room2');
+    verifyPool('turbineHall', 'turbine');
+  } finally {
+    if (prevDocument === undefined) {
+      delete globalThis.document;
+    } else {
+      globalThis.document = prevDocument;
+    }
+  }
 });

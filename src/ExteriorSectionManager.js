@@ -307,7 +307,9 @@ export class ExteriorSectionManager {
    */
   buildFromStaticRoot(staticRoot, options = {}) {
     if (!staticRoot) return 0;
-    const excludeObjects = options.excludeObjects || new Set();
+    const excludeObjects = options.excludeObjects instanceof Set
+      ? options.excludeObjects
+      : new Set(options.excludeObjects || []);
     const isShadowCasterFn = options.isShadowCasterFn || ((mesh, mat) => {
       if (!mesh.castShadow) return false;
       const matName = (mat?.name || '').toLowerCase();

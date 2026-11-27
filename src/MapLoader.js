@@ -12,6 +12,7 @@ import { TurbineInterior } from './TurbineInterior.js';
 import { Room4Interior } from './Room4Interior.js';
 import { Room2Interior } from './Room2Interior.js';
 import { ExteriorSectionManager } from './ExteriorSectionManager.js';
+import { ExteriorPropsManager } from './ExteriorProps.js';
 
 export class MapLoader {
   constructor(scene) {
@@ -67,6 +68,7 @@ export class MapLoader {
     this.exteriorSectionManager = new ExteriorSectionManager({ cellSize: 16, cellHeight: 20 });
     this.mapGroup.add(this.exteriorSectionManager.rootGroup);
     this._proceduralFenceObjects = [];
+    this.exteriorProps = null;
   }
 
   /**
@@ -160,9 +162,24 @@ export class MapLoader {
 
     // PBR traversal, double-sided materials, and ground analysis
     let detectedGrassY = 2.0;
+    const excludeObjects = new Set();
 
     model.traverse((child) => {
       if (child.isMesh) {
+        const meshName = child.name || '';
+        const parentName = child.parent?.name || '';
+        // Remove the inner West cutoff corrugated wall + barbed wire (Cube049/050) that clipped
+        // the West ground edge and crashed into the South perimeter fence, plus GLB streetlights
+        // (Cube007/009) and floating stray Plane001.
+        const excludeRegex = /^(Cube\.?049|Cube\.?050|Cube\.?007|Cube\.?009|Plane\.?001)/i;
+        if (excludeRegex.test(meshName) || excludeRegex.test(parentName)) {
+          child.visible = false;
+          child.castShadow = false;
+          child.receiveShadow = false;
+          excludeObjects.add(child);
+          return;
+        }
+
         child.castShadow = true;
         child.receiveShadow = true;
         child.frustumCulled = true;
@@ -191,7 +208,7 @@ export class MapLoader {
         }
         this.colliders.push(child);
 
-        const nameLower = (child.name || '').toLowerCase();
+        const nameLower = meshName.toLowerCase();
         const isGround = nameLower.includes('grass') || nameLower.includes('earth') || nameLower.includes('sol') || nameLower.includes('ground');
         if (isGround) {
           const childBox = new THREE.Box3().setFromObject(child);
@@ -204,9 +221,9 @@ export class MapLoader {
 
     this.mapGroup.add(model);
 
-    // Partition exterior facility GLB into small 12m x 14m x 12m spatial grid sections.
+    // Partition exterior facility GLB into small 16m x 20m x 16m spatial grid sections.
     // Original model stays visible=false inside mapGroup so this.colliders raycasts remain 100% intact.
-    this.exteriorSectionManager.buildFromStaticRoot(model);
+    this.exteriorSectionManager.buildFromStaticRoot(model, { excludeObjects });
 
     // 2. Invisible sub-bedrock safety floor (prevents void drops without rendering any visible black geometry)
     const safetyFloorGeo = new THREE.PlaneGeometry(500, 500);
@@ -292,9 +309,9 @@ export class MapLoader {
     luminaireLens.position.set(0, 1.55, 0.22);
     doorPortalGroup.add(luminaireLens);
 
-    // Local, gentle doorway light (fixed in world space, does NOT wash out scene or follow camera)
-    this.sector5DoorLight = new THREE.PointLight(0xf2f6ff, 1.2, 5.5);
-    this.sector5DoorLight.position.set(0, 1.45, 0.45);
+    // Tight threshold bulkhead light (kept compact so it does not bleed through walls)
+    this.sector5DoorLight = new THREE.PointLight(0xf2f6ff, 0.95, 3.2, 1.8);
+    this.sector5DoorLight.position.set(0, 1.48, 0.28);
     doorPortalGroup.add(this.sector5DoorLight);
 
     this.mapGroup.add(doorPortalGroup);
@@ -338,13 +355,17 @@ export class MapLoader {
 
     // 6. Deploy 3D blood splatter model and environmental decals across the abandoned facility
     this._loadAndPlaceBloodSplatters(detectedGrassY);
+
+    // 7. Deploy exterior interactive props (5 yard floodlight towers, 4 wall stun panels, Area 5 escape truck)
+    this._initExteriorProps(Math.max(detectedGrassY, 6.43));
   }
 
   _tunePbrMaterial(mat) {
     if (!mat) return;
 
-    // Double-sided to eliminate backface-culled see-through faces
+    // Double-sided rendering & shadow casting to prevent light bleed through thin single-face walls
     mat.side = THREE.DoubleSide;
+    mat.shadowSide = THREE.DoubleSide;
 
     // Enable environment reflections and specular response with dark shadow preservation
     if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
@@ -740,6 +761,9 @@ export class MapLoader {
 
     // Compute precise player spawn
     this._updatePlayerSpawn();
+
+    // Deploy exterior interactive props in procedural fallback too
+    this._initExteriorProps(6.43);
   }
 
   _updatePlayerSpawn(groundY = 6.36) {
@@ -1247,12 +1271,6 @@ export class MapLoader {
   }
 
   _addAtmosphericProps() {
-    const postLight = new THREE.PointLight(0xffeedd, 0.4, 25);
-    postLight.position.set(30, 4, 30);
-    // Avoid 6-face cubemap shadow pass on atmospheric yard light (moonLight handles exterior shadows)
-    postLight.castShadow = false;
-    this.mapGroup.add(postLight);
-
     // Glowing red beacon atop plant
     if (!this.reactorBeacon) {
       const beaconGeo = new THREE.CylinderGeometry(0.8, 0.8, 2, 12);
@@ -1675,6 +1693,34 @@ export class MapLoader {
     // Update Room 02 Auxiliary Pump House flickering lamp, dripping water & puddle ripples
     if (this.room2Interior) {
       this.room2Interior.update(delta, time);
+    }
+
+    // Update exterior stun panels & escape truck rear tailgate doors
+    if (this.exteriorProps) {
+      this.exteriorProps.update(delta, time);
+    }
+  }
+
+  _initExteriorProps(groundY = 6.43) {
+    if (this.exteriorProps) return;
+    this.exteriorProps = new ExteriorPropsManager(
+      this.mapGroup,
+      this.colliders,
+      this.exteriorSectionManager,
+      (x, z, fallbackY = groundY) => this._sampleGroundHeight(x, z, fallbackY),
+      (from, to) => this._sampleWallSurface(from, to)
+    );
+  }
+
+  setYardFloodlightsActive(active) {
+    if (this.exteriorProps) {
+      this.exteriorProps.setYardFloodlightsActive(active);
+    }
+  }
+
+  setEscapeTruckUnlocked(unlocked) {
+    if (this.exteriorProps) {
+      this.exteriorProps.setEscapeTruckUnlocked(unlocked);
     }
   }
 }

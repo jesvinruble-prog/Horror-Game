@@ -240,6 +240,84 @@ export function selectRandomRoomFuses(rng = Math.random) {
   });
 }
 
+const FUSE_WARP_ROOM_BOUNDS = {
+  reactorContainment: { minX: 538.4, maxX: 559.6, minZ: 372.4, maxZ: 427.6, fixedFloorY: 30.1 },
+  auxiliaryPumpHouse: { minX: 983.5, maxX: 1016.5, minZ: 391.7, maxZ: 408.3, fixedFloorY: null },
+  turbineHall: { minX: 687.2, maxX: 712.8, minZ: 372.8, maxZ: 422.8, fixedFloorY: null },
+};
+
+const FUSE_WARP_PROBE_OFFSETS = [
+  // Primary viewing ring (1.05m - 1.35m): frames fuse cleanly ahead of player within [E] 2.6m range
+  [1.05, 0], [-1.05, 0], [0, 1.05], [0, -1.05],
+  [0.85, 0.85], [-0.85, 0.85], [0.85, -0.85], [-0.85, -0.85],
+  // Closer ring (0.70m - 0.95m)
+  [0.75, 0], [-0.75, 0], [0, 0.75], [0, -0.75],
+  [0.60, 0.60], [-0.60, 0.60], [0.60, -0.60], [-0.60, -0.60],
+  [1.4, 0], [-1.4, 0], [0, 1.4], [0, -1.4],
+  // Tight clearance ring for narrow corners/gaps
+  [0.45, 0], [-0.45, 0], [0, 0.45], [0, -0.45],
+  [1.7, 0], [-1.7, 0], [0, 1.7], [0, -1.7],
+  // Exact fuse coordinate fallback
+  [0, 0],
+];
+
+/**
+ * Resolves a collision-free, same-elevation stand position at or right beside a spawned fuse
+ * so warping to it lands inside the target room bounds, never clips walls/equipment,
+ * stays on the same platform/catwalk/trench level, and remains well inside [E] pickup range.
+ *
+ * @param {THREE.Vector3} fusePos
+ * @param {string} roomKey
+ * @param {(x: number, z: number, y: number) => boolean} [isBlockedFn]
+ * @param {(x: number, z: number, y: number) => number|null} [getFloorYFn]
+ * @returns {THREE.Vector3}
+ */
+export function findFuseWarpStandPosition(
+  fusePos,
+  roomKey,
+  isBlockedFn = () => false,
+  getFloorYFn = null,
+  hasClearSightFn = null
+) {
+  const bounds = FUSE_WARP_ROOM_BOUNDS[roomKey];
+  const baseStandY = bounds?.fixedFloorY ?? Math.max(29.68, fusePos.y - 0.06);
+  let fallbackClearSpot = null;
+
+  for (const [ox, oz] of FUSE_WARP_PROBE_OFFSETS) {
+    const px = fusePos.x + ox;
+    const pz = fusePos.z + oz;
+
+    if (bounds) {
+      if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) {
+        continue;
+      }
+    }
+
+    let standY = baseStandY;
+    if (bounds?.fixedFloorY == null && typeof getFloorYFn === 'function') {
+      const probedY = getFloorYFn(px, pz, baseStandY);
+      if (typeof probedY === 'number' && Number.isFinite(probedY)) {
+        if (Math.abs(probedY - baseStandY) > 0.14) {
+          continue; // Avoid stepping off raised catwalk/pedestal or out of drainage trench
+        }
+        standY = probedY;
+      }
+    }
+
+    if (!isBlockedFn(px, pz, standY)) {
+      const candidate = new THREE.Vector3(px, standY, pz);
+      if (typeof hasClearSightFn !== 'function' || hasClearSightFn(px, pz, standY, fusePos)) {
+        return candidate;
+      }
+      if (!fallbackClearSpot) {
+        fallbackClearSpot = candidate;
+      }
+    }
+  }
+
+  return fallbackClearSpot || new THREE.Vector3(fusePos.x, baseStandY, fusePos.z);
+}
+
 export class FuseManager {
   constructor(scene, camera, audioManager) {
     this.scene = scene;
@@ -497,6 +575,23 @@ export class FuseManager {
     });
   }
 
+  /**
+   * Returns the 3 spawned room fuse targets in deterministic room order
+   * (Reactor Containment, Auxiliary Pump House, Turbine Hall) for [T] warp cycling.
+   * @returns {Array<{ index: number, id: string, roomKey: string, room: string, spot: string, collected: boolean, pos: THREE.Vector3 }>}
+   */
+  getFuseWarpTargets() {
+    return this.uncollectedFuses.map((fuseObj, index) => ({
+      index,
+      id: fuseObj.userData?.id || `fuse_${index + 1}`,
+      roomKey: fuseObj.userData?.roomKey,
+      room: fuseObj.userData?.room,
+      spot: fuseObj.userData?.spot,
+      collected: Boolean(fuseObj.userData?.collected),
+      pos: fuseObj.position.clone(),
+    }));
+  }
+
   getProximityRadiationBoost(playerPos) {
     let nearestDist = 999;
     this.uncollectedFuses.forEach((f) => {
@@ -636,6 +731,24 @@ export class FuseManager {
     }
 
     return null;
+  }
+
+  /**
+   * Consumes the currently held electronic fuse (e.g. when socketing into Sector 5 Master Receptacle)
+   * and restores the player's flashlight viewmodel.
+   * @param {import('./Flashlight.js').Flashlight | null} flashlightSystem
+   * @returns {boolean}
+   */
+  consumeHeldFuse(flashlightSystem = null) {
+    if (this.heldItem !== 'fuse') return false;
+    this.heldItem = 'flashlight';
+    this.fuseViewmodelGroup.visible = false;
+    if (flashlightSystem) {
+      flashlightSystem.viewmodelGroup.visible = true;
+      flashlightSystem._updateLightIntensity?.();
+    }
+    this.audioManager?.playFlashlightClick?.(true);
+    return true;
   }
 
   _createDroppedFlashlightMesh(flashlightSystem = null) {

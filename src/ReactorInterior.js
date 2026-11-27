@@ -15,6 +15,35 @@
 
 import * as THREE from 'three';
 
+export const REACTOR_VALVE_HOLD_SECONDS = 5.0;
+
+export const REACTOR_STEAM_EMITTERS = [
+  { id: 'steam_dome1_se', x: 555.8, y: 32.4, z: 422.8, radius: 8.5 },
+  { id: 'steam_hall_mid', x: 552.3, y: 32.4, z: 400.0, radius: 7.5 },
+  { id: 'steam_dome2_ne', x: 556.4, y: 32.4, z: 380.5, radius: 8.5 },
+];
+
+/**
+ * Computes normalized (0..1) steam-hiss masking intensity for Act II Geiger masking
+ * based on world distance to the nearest ruptured Reactor Containment steam vent.
+ * @param {{ x: number, y?: number, z: number }} worldPos
+ * @returns {number}
+ */
+export function computeReactorSteamHissIntensity(worldPos) {
+  if (!worldPos) return 0;
+  let maxIntensity = 0;
+  for (const em of REACTOR_STEAM_EMITTERS) {
+    const dy = (worldPos.y ?? 30.1) - (em.y - 1.5);
+    const d = Math.hypot(worldPos.x - em.x, dy * 0.4, worldPos.z - em.z);
+    if (d < em.radius) {
+      const t = 1 - d / em.radius;
+      const curved = t * t * (3 - 2 * t);
+      if (curved > maxIntensity) maxIntensity = curved;
+    }
+  }
+  return maxIntensity;
+}
+
 export class ReactorInterior {
   /**
    * @param {THREE.Scene} scene
@@ -57,12 +86,39 @@ export class ReactorInterior {
     this.waterMesh = null;
     this.whiteGlowMats = [];
 
+    // Double-Lock Pressure Relief Valves A & B + Steam Leak Emitters (Act II)
+    this.valves = {
+      A: {
+        id: 'A',
+        label: 'VALVE A (UNIT 01)',
+        worldPos: new THREE.Vector3(555.6, 31.35, 411.12),
+        progress: 0,
+        held: false,
+        locked: false,
+        wheelMesh: null,
+        ledMat: null,
+      },
+      B: {
+        id: 'B',
+        label: 'VALVE B (UNIT 02)',
+        worldPos: new THREE.Vector3(541.85, 31.35, 383.08),
+        progress: 0,
+        held: false,
+        locked: false,
+        wheelMesh: null,
+        ledMat: null,
+      },
+    };
+    this.steamPlumes = [];
+
     this._buildMaterials();
     this._buildExteriorDoor();
     this._buildDome1Chamber();
     this._buildConnectingHallway();
     this._buildDome2Chamber();
     this._buildEntranceAirlockVestibule();
+    this._buildDoubleLockValves();
+    this._buildSteamEmitters();
 
     // Ambient and directional lighting for full visibility inside the twin containment domes
     const reactorAmbient = new THREE.AmbientLight(0xd1d5db, 0.55);
@@ -277,8 +333,8 @@ export class ReactorInterior {
     beaconMesh.position.set(-0.15, 1.5, 0);
     this.exteriorDoorGroup.add(beaconMesh);
 
-    const doorLight = new THREE.PointLight(0xf59e0b, 1.2, 7.0);
-    doorLight.position.set(-0.6, 1.4, 0);
+    const doorLight = new THREE.PointLight(0xf59e0b, 0.95, 3.2, 1.8);
+    doorLight.position.set(-0.30, 1.4, 0);
     this.exteriorDoorGroup.add(doorLight);
 
     this.scene.add(this.exteriorDoorGroup);
@@ -1048,9 +1104,426 @@ export class ReactorInterior {
     parentGroup.add(pipeGroup);
   }
 
+  _createValveSignMaterial(title, subtitle) {
+    if (typeof document === 'undefined') {
+      return new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45 });
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      ctx.fillStyle = '#0f172a';
+      ctx.fillRect(0, 0, 256, 96);
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 6;
+      ctx.strokeRect(4, 4, 248, 88);
+      ctx.fillStyle = '#facc15';
+      ctx.font = 'bold 26px monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(title, 128, 42);
+      ctx.fillStyle = '#e2e8f0';
+      ctx.font = 'bold 18px monospace';
+      ctx.fillText(subtitle, 128, 72);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    if ('colorSpace' in tex) tex.colorSpace = THREE.SRGBColorSpace;
+    return new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42 });
+  }
+
+  /**
+   * Builds Double-Lock Pressure Relief Valve Skids A & B anchored seamlessly into
+   * Dome 1 (NE containment wall) and Dome 2 (West containment wall) for Act II venting.
+   */
+  _buildDoubleLockValves() {
+    const valveRedMat = new THREE.MeshStandardMaterial({
+      color: 0xdc2626,
+      roughness: 0.36,
+      metalness: 0.38,
+    });
+    const pipeInsulMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.44,
+      metalness: 0.66,
+    });
+    const vesselMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.42,
+      metalness: 0.72,
+    });
+    const brassMat = new THREE.MeshStandardMaterial({
+      color: 0xd97706,
+      roughness: 0.30,
+      metalness: 0.82,
+    });
+    const cabinetMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.50,
+      metalness: 0.55,
+    });
+
+    // Positioned near the perimeter of each dome facing radially inward (+Z local) toward chamber center,
+    // with manifold pipes (-Z local) penetrating straight back into the containment concrete wall (R = 9.8m).
+    const configs = [
+      { id: 'A', localX: 5.6, localZ: 11.12, yaw: -0.768, wallDist: 1.82, title: 'LOCK VALVE A', sub: 'HOLD [E] 5.0s' },
+      { id: 'B', localX: -8.15, localZ: -16.92, yaw: Math.PI / 2, wallDist: 1.72, title: 'LOCK VALVE B', sub: 'HOLD [E] 5.0s' },
+    ];
+
+    configs.forEach((cfg) => {
+      const valveGroup = new THREE.Group();
+      valveGroup.name = `ReactorDoubleLockValve_${cfg.id}`;
+      valveGroup.position.set(cfg.localX, 0, cfg.localZ);
+      valveGroup.rotation.y = cfg.yaw;
+
+      // 1. Heavy steel machinery skid plinth + yellow hazard perimeter trim + anchor bolts
+      const skidPlinth = new THREE.Mesh(new THREE.BoxGeometry(2.05, 0.14, 1.18), this.steelMat);
+      skidPlinth.position.set(0, 0.07, 0);
+      skidPlinth.receiveShadow = true;
+      valveGroup.add(skidPlinth);
+
+      const skidTrim = new THREE.Mesh(new THREE.BoxGeometry(2.12, 0.05, 1.24), this.hazardMat);
+      skidTrim.position.set(0, 0.025, 0);
+      valveGroup.add(skidTrim);
+
+      for (const [bx, bz] of [[-0.92, -0.48], [0.92, -0.48], [-0.92, 0.48], [0.92, 0.48]]) {
+        const bolt = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 0.06, 6), brassMat);
+        bolt.position.set(bx, 0.16, bz);
+        valveGroup.add(bolt);
+      }
+
+      // Tight invisible collider around machinery skid so player walks cleanly up to front wheel
+      const skidCollider = new THREE.Mesh(
+        new THREE.BoxGeometry(1.95, 2.2, 1.05),
+        new THREE.MeshBasicMaterial({ visible: false })
+      );
+      skidCollider.position.set(0, 1.1, -0.05);
+      valveGroup.add(skidCollider);
+      this.colliders.push(skidCollider);
+
+      // 2. Vertical Pressurized Surge / Accumulator Vessel (left side of skid)
+      const tankX = -0.52;
+      const tankZ = -0.10;
+      const tankBody = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 1.95, 18), vesselMat);
+      tankBody.position.set(tankX, 1.28, tankZ);
+      valveGroup.add(tankBody);
+
+      const tankTopCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+        vesselMat
+      );
+      tankTopCap.position.set(tankX, 2.255, tankZ);
+      valveGroup.add(tankTopCap);
+
+      const tankBotCap = new THREE.Mesh(
+        new THREE.SphereGeometry(0.32, 18, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2),
+        vesselMat
+      );
+      tankBotCap.position.set(tankX, 0.305, tankZ);
+      valveGroup.add(tankBotCap);
+
+      for (const [lx, lz] of [[-0.22, -0.18], [0.22, -0.18], [-0.22, 0.18], [0.22, 0.18]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.36, 0.07), this.steelMat);
+        leg.position.set(tankX + lx, 0.32, tankZ + lz);
+        valveGroup.add(leg);
+      }
+
+      // Weld reinforcement bands & brass sight-level glass column on vessel front
+      for (const by of [0.75, 1.80]) {
+        const band = new THREE.Mesh(new THREE.TorusGeometry(0.328, 0.024, 8, 22), this.steelMat);
+        band.rotation.x = Math.PI / 2;
+        band.position.set(tankX, by, tankZ);
+        valveGroup.add(band);
+      }
+      const sightTube = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.022, 0.022, 0.85, 8),
+        new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x0284c7, emissiveIntensity: 0.75, roughness: 0.15 })
+      );
+      sightTube.position.set(tankX, 1.28, tankZ + 0.34);
+      valveGroup.add(sightTube);
+      for (const sy of [0.85, 1.71]) {
+        const fitting = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.10), brassMat);
+        fitting.position.set(tankX, sy, tankZ + 0.31);
+        valveGroup.add(fitting);
+      }
+
+      // Top safety relief stack rising from accumulator dome
+      const reliefPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.09, 0.95, 12), pipeInsulMat);
+      reliefPipe.position.set(tankX, 2.92, tankZ);
+      valveGroup.add(reliefPipe);
+
+      const reliefCone = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.075, 0.16, 12), brassMat);
+      reliefCone.position.set(tankX, 3.45, tankZ);
+      valveGroup.add(reliefCone);
+
+      // 3. Central Heavy Coolant Stanchion Riser, Wall Penetration Flanges & Crossover Manifold
+      const mainX = 0.08;
+      const wallZ = -cfg.wallDist;
+
+      const stanchion = new THREE.Mesh(new THREE.CylinderGeometry(0.145, 0.145, 3.75, 16), pipeInsulMat);
+      stanchion.position.set(mainX, 2.0, -0.10);
+      valveGroup.add(stanchion);
+
+      const baseFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.27, 0.12, 16), this.steelMat);
+      baseFlange.position.set(mainX, 0.20, -0.10);
+      valveGroup.add(baseFlange);
+
+      // Horizontal manifold bridge connecting accumulator -> main gate valve -> wall return
+      const tankBridge = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.095, 0.62, 12), pipeInsulMat);
+      tankBridge.rotation.z = Math.PI / 2;
+      tankBridge.position.set((tankX + mainX) / 2, 1.85, -0.10);
+      valveGroup.add(tankBridge);
+
+      // Twin wall penetration headers (-Z directly into containment concrete wall) with bolted wall plates
+      for (const py of [1.35, 3.35]) {
+        const pipeLen = Math.abs(wallZ - (-0.10)) + 0.18;
+        const wallPipe = new THREE.Mesh(new THREE.CylinderGeometry(0.115, 0.115, pipeLen, 14), pipeInsulMat);
+        wallPipe.rotation.x = Math.PI / 2;
+        wallPipe.position.set(mainX, py, -0.10 - pipeLen / 2 + 0.09);
+        valveGroup.add(wallPipe);
+
+        const wallCollar = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.56, 0.14), this.steelMat);
+        wallCollar.position.set(mainX, py, wallZ + 0.18);
+        valveGroup.add(wallCollar);
+
+        const elbowFlange = new THREE.Mesh(new THREE.TorusGeometry(0.135, 0.028, 8, 16), this.steelMat);
+        elbowFlange.position.set(mainX, py, -0.26);
+        valveGroup.add(elbowFlange);
+      }
+
+      // Upper accumulator tie-in pipe to upper wall header
+      const upperCross = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.62, 10), pipeInsulMat);
+      upperCross.rotation.z = Math.PI / 2;
+      upperCross.position.set((tankX + mainX) / 2, 3.35, -0.10);
+      valveGroup.add(upperCross);
+
+      // 4. Cast-Iron Gate Valve Body, Bolted Gland Bonnet & 6-Spoke Crimson Handwheel (+Z front)
+      const valveBody = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.46, 16), this.steelMat);
+      valveBody.position.set(mainX, 1.35, -0.02);
+      valveGroup.add(valveBody);
+
+      const bonnetFlange = new THREE.Mesh(new THREE.CylinderGeometry(0.20, 0.20, 0.08, 16), brassMat);
+      bonnetFlange.rotation.x = Math.PI / 2;
+      bonnetFlange.position.set(mainX, 1.35, 0.18);
+      valveGroup.add(bonnetFlange);
+
+      const spindle = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.085, 0.30, 12), pipeInsulMat);
+      spindle.rotation.x = Math.PI / 2;
+      spindle.position.set(mainX, 1.35, 0.32);
+      valveGroup.add(spindle);
+
+      const wheelGroup = new THREE.Group();
+      wheelGroup.name = `ValveWheel_${cfg.id}`;
+      wheelGroup.position.set(mainX, 1.35, 0.47);
+
+      const rim = new THREE.Mesh(new THREE.TorusGeometry(0.32, 0.038, 12, 28), valveRedMat);
+      wheelGroup.add(rim);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.10, 14), brassMat);
+      hub.rotation.x = Math.PI / 2;
+      wheelGroup.add(hub);
+      for (let s = 0; s < 3; s++) {
+        const spoke = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.60, 8), valveRedMat);
+        spoke.rotation.z = (s * Math.PI) / 3;
+        wheelGroup.add(spoke);
+      }
+      valveGroup.add(wheelGroup);
+
+      // 5. Right-Side Control & Telemetry Cabinet with Dual Gauges, Armored Conduit & Indicator Stack
+      const cabX = 0.66;
+      const cabZ = -0.12;
+      const cabinet = new THREE.Mesh(new THREE.BoxGeometry(0.54, 1.15, 0.38), cabinetMat);
+      cabinet.position.set(cabX, 1.05, cabZ);
+      valveGroup.add(cabinet);
+
+      for (const lx of [-0.20, 0.20]) {
+        const cLeg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.36, 0.30), this.steelMat);
+        cLeg.position.set(cabX + lx, 0.32, cabZ);
+        valveGroup.add(cLeg);
+      }
+
+      // Armored electrical conduit looping from cabinet top into valve bonnet & wall
+      const conduitV = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.65, 8), pipeInsulMat);
+      conduitV.position.set(cabX - 0.12, 1.95, cabZ);
+      valveGroup.add(conduitV);
+      const conduitH = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.48, 8), pipeInsulMat);
+      conduitH.rotation.z = Math.PI / 2;
+      conduitH.position.set(cabX - 0.34, 2.26, cabZ);
+      valveGroup.add(conduitH);
+
+      // Dual Analog Pressure Gauges on cabinet front face
+      const gaugeFaceMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.32 });
+      for (let g = 0; g < 2; g++) {
+        const gx = cabX - 0.12 + g * 0.24;
+        const gy = 1.42;
+        const gz = cabZ + 0.195;
+
+        const bezel = new THREE.Mesh(new THREE.CylinderGeometry(0.088, 0.088, 0.045, 16), brassMat);
+        bezel.rotation.x = Math.PI / 2;
+        bezel.position.set(gx, gy, gz);
+        valveGroup.add(bezel);
+
+        const face = new THREE.Mesh(new THREE.CircleGeometry(0.072, 16), gaugeFaceMat);
+        face.position.set(gx, gy, gz + 0.024);
+        valveGroup.add(face);
+
+        const needle = new THREE.Mesh(
+          new THREE.BoxGeometry(0.010, 0.056, 0.008),
+          new THREE.MeshBasicMaterial({ color: 0xdc2626 })
+        );
+        needle.position.set(gx, gy, gz + 0.028);
+        needle.rotation.z = g === 0 ? -0.65 : 0.48;
+        valveGroup.add(needle);
+      }
+
+      // Status LED beacon atop telemetry cabinet
+      const ledMat = new THREE.MeshStandardMaterial({
+        color: 0x78350f,
+        emissive: 0xf59e0b,
+        emissiveIntensity: 1.9,
+        roughness: 0.25,
+      });
+      const ledCap = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.13, 12), ledMat);
+      ledCap.position.set(cabX + 0.14, 1.70, cabZ);
+      valveGroup.add(ledCap);
+
+      // High-contrast signage plate mounted squarely above gate valve
+      const signMat = this._createValveSignMaterial(cfg.title, cfg.sub);
+      const signBack = new THREE.Mesh(new THREE.BoxGeometry(0.72, 0.26, 0.04), this.steelMat);
+      signBack.position.set(mainX, 2.22, 0.06);
+      valveGroup.add(signBack);
+
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(0.68, 0.22), signMat);
+      sign.position.set(mainX, 2.22, 0.085);
+      valveGroup.add(sign);
+
+      this.valves[cfg.id].wheelMesh = wheelGroup;
+      this.valves[cfg.id].ledMat = ledMat;
+
+      this.group.add(valveGroup);
+    });
+  }
+
+  /**
+   * Builds 3 ruptured high-pressure steam leak emitters on Reactor coolant conduits.
+   * Each projects animated steam jet cones for Geiger-masking audio/atmosphere in Act II.
+   */
+  _buildSteamEmitters() {
+    const steamMatBase = new THREE.MeshBasicMaterial({
+      color: 0xe2e8f0,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+
+    const nozzleConfigs = [
+      { ...REACTOR_STEAM_EMITTERS[0], dir: new THREE.Vector3(-0.7, -0.35, -0.6).normalize() },
+      { ...REACTOR_STEAM_EMITTERS[1], dir: new THREE.Vector3(-0.9, -0.4, 0).normalize() },
+      { ...REACTOR_STEAM_EMITTERS[2], dir: new THREE.Vector3(-0.75, -0.35, 0.55).normalize() },
+    ];
+
+    nozzleConfigs.forEach((nc, idx) => {
+      const emGroup = new THREE.Group();
+      emGroup.name = `ReactorSteamEmitter_${nc.id}`;
+      emGroup.position.set(
+        nc.x - this.origin.x,
+        nc.y - this.origin.y,
+        nc.z - this.origin.z
+      );
+
+      // Ruptured pipe flange collar
+      const flange = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 0.16, 12), this.steelMat);
+      flange.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nc.dir);
+      emGroup.add(flange);
+
+      // 3 layered steam jet cones billowing outward along nc.dir
+      for (let k = 0; k < 3; k++) {
+        const coneMat = steamMatBase.clone();
+        const coneGeo = new THREE.ConeGeometry(0.28 + k * 0.22, 1.4 + k * 0.7, 12, 1, true);
+        // Point cone tip at flange and expand along +Y
+        coneGeo.translate(0, (1.4 + k * 0.7) * 0.5, 0);
+        const cone = new THREE.Mesh(coneGeo, coneMat);
+        cone.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), nc.dir);
+        emGroup.add(cone);
+        this.steamPlumes.push({
+          mesh: cone,
+          mat: coneMat,
+          phase: idx * 2.1 + k * 1.4,
+          baseOpacity: 0.24 - k * 0.05,
+        });
+      }
+
+      this.group.add(emGroup);
+    });
+  }
+
+  /**
+   * Returns 'A' or 'B' if player is within [E] hold range of one of the Double-Lock Valves.
+   * @param {THREE.Vector3} playerWorldPos
+   * @returns {'A' | 'B' | null}
+   */
+  getNearbyValve(playerWorldPos) {
+    if (!playerWorldPos) return null;
+    for (const id of ['A', 'B']) {
+      const v = this.valves[id];
+      const dist = Math.hypot(playerWorldPos.x - v.worldPos.x, playerWorldPos.z - v.worldPos.z);
+      if (dist < 2.65) return id;
+    }
+    return null;
+  }
+
+  /**
+   * Advances or releases hold progress on Double-Lock Valve A or B (5.0s hold to lock open).
+   * @param {'A'|'B'} valveId
+   * @param {boolean} held
+   * @param {number} [delta=0]
+   * @returns {{ id: string, progress: number, locked: boolean }}
+   */
+  setValveHoldState(valveId, held, delta = 0) {
+    const v = this.valves[valveId];
+    if (!v) return null;
+    v.held = Boolean(held);
+    if (!v.locked) {
+      if (v.held && delta > 0) {
+        v.progress = Math.min(1.0, v.progress + delta / REACTOR_VALVE_HOLD_SECONDS);
+        if (v.progress >= 1.0) {
+          v.locked = true;
+        }
+      } else if (!v.held && delta > 0 && v.progress > 0) {
+        v.progress = Math.max(0, v.progress - delta * 0.35);
+      }
+    }
+    if (v.wheelMesh) {
+      v.wheelMesh.rotation.z = v.progress * Math.PI * 6;
+    }
+    if (v.ledMat) {
+      if (v.locked) {
+        v.ledMat.color.setHex(0x052e16);
+        v.ledMat.emissive.setHex(0x22c55e);
+        v.ledMat.emissiveIntensity = 2.8;
+      } else if (v.held) {
+        v.ledMat.color.setHex(0x0c4a6e);
+        v.ledMat.emissive.setHex(0x38bdf8);
+        v.ledMat.emissiveIntensity = 2.4;
+      } else {
+        v.ledMat.color.setHex(0x78350f);
+        v.ledMat.emissive.setHex(0xf59e0b);
+        v.ledMat.emissiveIntensity = 1.9;
+      }
+    }
+    return { id: v.id, progress: v.progress, locked: v.locked };
+  }
+
+  areBothValvesVented() {
+    return Boolean(this.valves.A.locked && this.valves.B.locked);
+  }
+
+  getSteamHissIntensity(worldPos) {
+    return computeReactorSteamHissIntensity(worldPos);
+  }
+
   /**
    * Per-frame animation for Cherenkov radiation light pulsation,
-   * spent fuel shimmer, and warning beacons.
+   * spent fuel shimmer, steam plumes, and double-lock valves.
    * @param {number} delta
    */
   update(delta) {
@@ -1071,6 +1544,22 @@ export class ReactorInterior {
     // 3. Water surface opacity pulsation
     if (this.waterMesh && this.waterMesh.material) {
       this.waterMesh.material.opacity = 0.82 + Math.sin(this.animTime * 2.0) * 0.06;
+    }
+
+    // 4. Steam leak jet plume billowing animation
+    for (const p of this.steamPlumes) {
+      const wave = 0.5 + 0.5 * Math.sin(this.animTime * 9.0 + p.phase);
+      const scaleS = 0.88 + wave * 0.28;
+      p.mesh.scale.set(scaleS, 0.92 + wave * 0.20, scaleS);
+      p.mat.opacity = Math.max(0.06, p.baseOpacity * (0.7 + wave * 0.6));
+    }
+
+    // 5. Valve wheel rotation / release decay
+    for (const id of ['A', 'B']) {
+      const v = this.valves[id];
+      if (!v.held && v.progress > 0 && !v.locked) {
+        this.setValveHoldState(id, false, delta);
+      }
     }
   }
 }

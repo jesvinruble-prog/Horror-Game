@@ -14,8 +14,9 @@ import { MobileControls } from './MobileControls.js';
 import { CullingSystem } from './CullingSystem.js';
 import { DogCompanion } from './DogCompanion.js';
 import { computeRoom4RadiationIntensity } from './Room4Interior.js';
-import { FuseManager } from './FuseManager.js';
+import { FuseManager, findFuseWarpStandPosition } from './FuseManager.js';
 import { PlayerCharacterModel } from './PlayerCharacterModel.js';
+import { isPointInTurbineLiveWireTrap } from './TurbineInterior.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -35,6 +36,8 @@ class NuclearOpacityGame {
     this.dogCompanion = null;
     this._warmedExteriorVersion = -1;
     this._warmedDogGlb = false;
+    this._fuseWarpIndex = -1;
+    this._valveAudioCooldown = 0;
 
     // UI elements cache
     this.blocker = document.getElementById('blocker');
@@ -101,6 +104,7 @@ class NuclearOpacityGame {
       canvas: this.canvas,
       antialias: !this.isSoftwareGl && !this.isMobileOrTablet,
       powerPreference: 'high-performance',
+      preserveDrawingBuffer: this.isSoftwareGl,
     });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     // On mobile & tablets, clamp DPR to 1.15 to avoid thermal throttling and severe frame lag
@@ -162,6 +166,15 @@ class NuclearOpacityGame {
     this.mapLoader.load('/models/nuclearplant.glb').then(() => {
       if (this.playerController) {
         this.playerController.resetToSpawn();
+      }
+      if (this.mapLoader.sector5Interior) {
+        this.mapLoader.sector5Interior.onFloodlightsPoweredChange = (on) => {
+          this.mapLoader.setYardFloodlightsActive(on);
+          const flBtn = document.getElementById('btn-floodlights');
+          if (flBtn) {
+            flBtn.innerHTML = `YARD FLOODLIGHTS <span class="key">${on ? 'ON' : 'OFF'}</span>`;
+          }
+        };
       }
       if (this.cullingSystem) {
         this.cullingSystem.enableMeshFrustumCulling(this.mapLoader.mapGroup);
@@ -263,6 +276,9 @@ class NuclearOpacityGame {
 
     // Debug Menu Buttons
     document.getElementById('btn-blackout')?.addEventListener('click', () => this.toggleBlackout());
+    document.getElementById('btn-floodlights')?.addEventListener('click', () => this.toggleYardFloodlights());
+    document.getElementById('btn-evac-truck')?.addEventListener('click', () => this.toggleEscapeTruck());
+    document.getElementById('btn-warp-fuse')?.addEventListener('click', () => this.warpToNextFuse());
     document.getElementById('btn-freecam')?.addEventListener('click', () => this.toggleFreeCam());
     document.getElementById('btn-spawn')?.addEventListener('click', () => this.cycleSpawnPoint());
     document.getElementById('btn-goto-turbine')?.addEventListener('click', () => this.warpToTurbine());
@@ -292,7 +308,8 @@ class NuclearOpacityGame {
           this.toggleBlackout();
           break;
         case 'KeyT':
-          this.toggleFreeCam();
+          if (e.repeat) break;
+          this.warpToNextFuse();
           break;
         case 'KeyP':
           this.cycleSpawnPoint();
@@ -452,6 +469,9 @@ class NuclearOpacityGame {
     this.playerController.isInsideRoom2 = false;
     if (this.dogCompanion?.group) {
       this.dogCompanion.group.visible = false;
+    }
+    if (this.mapLoader?.mapGroup) {
+      this.mapLoader.mapGroup.visible = false;
     }
     if (this.mapLoader?.sector5Interior?.group) {
       this.mapLoader.sector5Interior.group.visible = false;
@@ -619,6 +639,190 @@ class NuclearOpacityGame {
     }
   }
 
+  /**
+   * Cycles [T] through the exact 3 randomized fuse positions across
+   * Reactor Containment, Auxiliary Pump House, and Turbine Hall.
+   */
+  warpToNextFuse() {
+    if (!this.playerController || !this.fuseManager || this.isTransitioning) return;
+    if (!this.mapLoader?.isLoaded) return;
+
+    const targets = this.fuseManager.getFuseWarpTargets();
+    if (!targets || targets.length === 0) return;
+
+    if (this.isFreeCam) {
+      this.toggleFreeCam();
+    }
+
+    this._fuseWarpIndex = (this._fuseWarpIndex + 1) % targets.length;
+    const target = targets[this._fuseWarpIndex];
+
+    if (target.roomKey === 'reactorContainment') {
+      this.warpToReactor();
+    } else if (target.roomKey === 'auxiliaryPumpHouse') {
+      this.warpToRoom2();
+    } else if (target.roomKey === 'turbineHall') {
+      this.warpToTurbine();
+    } else {
+      return;
+    }
+
+    const colliders = this.mapLoader?.colliders || [];
+    const probeRay = new THREE.Raycaster();
+    const probeOrigin = new THREE.Vector3();
+    const downDir = new THREE.Vector3(0, -1, 0);
+    const sightDir = new THREE.Vector3();
+
+    const isBlockedAt = (px, pz, py) => {
+      this.playerController.position.set(px, py, pz);
+      return (
+        this.playerController._checkCollision(px, pz) ||
+        this.playerController._checkCollision(px + 0.04, pz) ||
+        this.playerController._checkCollision(px - 0.04, pz) ||
+        this.playerController._checkCollision(px, pz + 0.04) ||
+        this.playerController._checkCollision(px, pz - 0.04)
+      );
+    };
+
+    const getFloorYAt = (px, pz, py) => {
+      probeOrigin.set(px, py + 1.2, pz);
+      probeRay.set(probeOrigin, downDir);
+      probeRay.near = 0;
+      probeRay.far = 3.0;
+      const hits = probeRay.intersectObjects(colliders, true)
+        .filter((h) => !(h.object && h.object.userData && h.object.userData.isRailingBarrier));
+      return hits.length > 0 ? hits[0].point.y : null;
+    };
+
+    const activeRoomGroup =
+      target.roomKey === 'reactorContainment'
+        ? this.mapLoader?.reactorInterior?.group
+        : target.roomKey === 'auxiliaryPumpHouse'
+          ? this.mapLoader?.room2Interior?.group
+          : this.mapLoader?.turbineInterior?.group;
+
+    const _orthoDir = new THREE.Vector3();
+    const _radialDirs = [
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1),
+    ];
+    const _isSolidVisualHit = (h) => {
+      const obj = h.object;
+      if (!obj || !obj.visible) return false;
+      if (obj.userData?.isWalkableStep || obj.userData?.isRailingBarrier) return false;
+      const mat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+      if (mat && (mat.visible === false || (mat.transparent && mat.opacity < 0.6))) return false;
+      return true;
+    };
+
+    const hasClearSightAt = (px, pz, py, fusePos) => {
+      const eyeY = py + 1.66;
+      const testRoot = activeRoomGroup || colliders;
+
+      // 1. Ensure camera eye itself isn't pressed right up against a vertical pipe/conduit/post
+      for (const rDir of _radialDirs) {
+        probeOrigin.set(px, eyeY, pz);
+        probeRay.set(probeOrigin, rDir);
+        probeRay.near = 0.0;
+        probeRay.far = 0.30;
+        const nearHits = activeRoomGroup
+          ? probeRay.intersectObject(testRoot, true)
+          : probeRay.intersectObjects(colliders, true);
+        if (nearHits.some(_isSolidVisualHit)) {
+          return false;
+        }
+      }
+
+      // 2. Test a 3-ray bundle (center + +/-0.16m lateral) at eye and waist height toward fuse
+      const targetPtX = fusePos.x;
+      const targetPtY = fusePos.y + 0.08;
+      const targetPtZ = fusePos.z;
+      const dx = targetPtX - px;
+      const dz = targetPtZ - pz;
+      const hLen = Math.hypot(dx, dz);
+      if (hLen < 0.15) return true;
+      _orthoDir.set(-dz / hLen, 0, dx / hLen);
+
+      const eyeLevels = [eyeY, py + 0.85];
+      const lateralOffsets = [0, 0.16, -0.16];
+
+      for (const yLevel of eyeLevels) {
+        for (const lat of lateralOffsets) {
+          const ox = px + _orthoDir.x * lat;
+          const oz = pz + _orthoDir.z * lat;
+          probeOrigin.set(ox, yLevel, oz);
+          sightDir.set(targetPtX - ox, targetPtY - yLevel, targetPtZ - oz);
+          const dist = sightDir.length();
+          if (dist < 0.15) continue;
+          sightDir.multiplyScalar(1 / dist);
+          probeRay.set(probeOrigin, sightDir);
+          probeRay.near = 0.0;
+          probeRay.far = Math.max(0.1, dist - 0.16);
+
+          const hits = activeRoomGroup
+            ? probeRay.intersectObject(testRoot, true)
+            : probeRay.intersectObjects(colliders, true);
+
+          if (hits.some(_isSolidVisualHit)) {
+            return false;
+          }
+        }
+      }
+      return true;
+    };
+
+    const standPos = findFuseWarpStandPosition(
+      target.pos,
+      target.roomKey,
+      isBlockedAt,
+      getFloorYAt,
+      hasClearSightAt
+    );
+
+    this.playerController.teleport(standPos);
+    this.playerController.lookAt(new THREE.Vector3(target.pos.x, target.pos.y + 0.04, target.pos.z));
+
+    if (this.cullingSystem) {
+      this.cullingSystem.update({
+        isInsideSector5: this.isInsideSector5,
+        isInsideReactor: this.isInsideReactor,
+        isInsideSector3: this.isInsideSector3,
+        isInsideRoom4: this.isInsideRoom4,
+        isInsideRoom2: this.isInsideRoom2,
+        mapGroup: this.mapLoader ? this.mapLoader.mapGroup : null,
+        sector5Interior: this.mapLoader ? this.mapLoader.sector5Interior : null,
+        reactorInterior: this.mapLoader ? this.mapLoader.reactorInterior : null,
+        turbineInterior: this.mapLoader ? this.mapLoader.turbineInterior : null,
+        room4Interior: this.mapLoader ? this.mapLoader.room4Interior : null,
+        room2Interior: this.mapLoader ? this.mapLoader.room2Interior : null,
+        colliders,
+        exteriorSectionManager: this.mapLoader ? this.mapLoader.exteriorSectionManager : null,
+      });
+    }
+
+    const badge = document.querySelector('.sector-name');
+    if (badge) {
+      const statusSuffix = target.collected ? ' (COLLECTED)' : '';
+      badge.textContent = `FUSE ${this._fuseWarpIndex + 1}/${targets.length} // ${target.room.toUpperCase()}${statusSuffix}`;
+    }
+
+    this._checkDoorProximity();
+    this._updateHUD();
+    if (this.playerCharacterModel) {
+      this.playerCharacterModel.update(
+        0.016,
+        this.playerController.position,
+        this.playerController.yaw,
+        false,
+        false
+      );
+    }
+    this.camera.updateMatrixWorld(true);
+    this.renderer?.render(this.scene, this.camera);
+  }
+
   _syncRoomAtmosphere() {
     if (this.isInsideRoom2) {
       if (this.moonLight) this.moonLight.intensity = 0.0;
@@ -651,12 +855,32 @@ class NuclearOpacityGame {
     }
   }
 
+  toggleYardFloodlights() {
+    if (!this.mapLoader) return;
+    const next = !this.mapLoader.exteriorProps?.floodlightsActive;
+    this.mapLoader.setYardFloodlightsActive(next);
+    const btn = document.getElementById('btn-floodlights');
+    if (btn) {
+      btn.innerHTML = `YARD FLOODLIGHTS <span class="key">${next ? 'ON' : 'OFF'}</span>`;
+    }
+  }
+
+  toggleEscapeTruck() {
+    if (!this.mapLoader) return;
+    const next = !this.mapLoader.exteriorProps?.escapeTruckUnlocked;
+    this.mapLoader.setEscapeTruckUnlocked(next);
+    const btn = document.getElementById('btn-evac-truck');
+    if (btn) {
+      btn.innerHTML = `ESCAPE TRUCK <span class="key">${next ? 'UNLOCKED' : 'LOCKED'}</span>`;
+    }
+  }
+
   toggleFreeCam() {
     this.isFreeCam = !this.isFreeCam;
     this.playerController.isFreeCam = this.isFreeCam;
     const btn = document.getElementById('btn-freecam');
     if (btn) {
-      btn.innerHTML = `FREE-CAM INSPECT <span class="key">[T]: ${this.isFreeCam ? 'ON' : 'OFF'}</span>`;
+      btn.innerHTML = `FREE-CAM INSPECT <span class="key">${this.isFreeCam ? 'ON' : 'OFF'}</span>`;
     }
   }
 
@@ -703,6 +927,7 @@ class NuclearOpacityGame {
       if (nearby) {
         if (this.doorPrompt) {
           this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = '';
           if (this.doorPromptText) {
             this.doorPromptText.textContent = nearby.type === 'fuse' || nearby.type === 'dropped_fuse'
               ? 'PICK UP FUSE [E]'
@@ -720,6 +945,7 @@ class NuclearOpacityGame {
         if (dogDist < 2.8) {
           if (this.doorPrompt) {
             this.doorPrompt.classList.remove('hidden');
+            if (this.doorPromptKey) this.doorPromptKey.style.display = '';
             if (this.doorPromptText) {
               const dState = this.dogCompanion.dialogue.getState();
               if (!dState.isOpen) {
@@ -737,6 +963,43 @@ class NuclearOpacityGame {
           this._syncRitchieDialogueUI(this.dogCompanion.dialogue.getState());
         }
       }
+
+      // 1.5 Check Exterior Wall Stun Panel Proximity
+      const stunPanel = this.mapLoader.exteriorProps?.getNearbyStunPanel(playerPos);
+      if (stunPanel) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (stunPanel.cooldownRemaining > 0) {
+            if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+            if (this.doorPromptText) {
+              this.doorPromptText.textContent = `${stunPanel.label} RECHARGING (${Math.ceil(stunPanel.cooldownRemaining)}s)`;
+            }
+          } else {
+            if (this.doorPromptKey) this.doorPromptKey.style.display = '';
+            if (this.doorPromptText) {
+              this.doorPromptText.textContent = `TRIGGER ${stunPanel.label}`;
+            }
+          }
+        }
+        return;
+      }
+
+      // 1.6 Check Area 5 Escape Truck Tailgate Zone
+      if (this.mapLoader.exteriorProps?.isNearEscapeTruckTailgate(playerPos)) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          const unlocked = this.mapLoader.exteriorProps.escapeTruckUnlocked;
+          if (this.doorPromptKey) this.doorPromptKey.style.display = unlocked ? '' : 'none';
+          if (this.doorPromptText) {
+            this.doorPromptText.textContent = unlocked
+              ? 'BOARD WHITE ESCAPE TRUCK'
+              : 'ESCAPE TRUCK LOCKED // RESTORE POWER & VENT FIRST';
+          }
+        }
+        return;
+      }
+
+      if (this.doorPromptKey) this.doorPromptKey.style.display = '';
 
       // 2. Exterior Door at Sector 5 Courtyard (X: 40.38, Y: 7.25, Z: 29.16)
       const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
@@ -804,17 +1067,100 @@ class NuclearOpacityGame {
         }
       }
     } else if (this.isInsideSector5) {
+      const s5 = this.mapLoader.sector5Interior;
+      const holdingFuse = this.fuseManager?.heldItem === 'fuse';
+
+      // 1. Master 3-Fuse Receptacle insertion when carrying a fuse
+      if (s5 && holdingFuse && s5.isNearFuseReceptacle(playerPos) && s5.insertedFuseCount < 3) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = '';
+          if (this.doorPromptText) {
+            this.doorPromptText.textContent = `INSERT FUSE (${s5.insertedFuseCount}/3)`;
+          }
+        }
+        return;
+      }
+
+      // 2. Wall Lever / Fusebox Status
+      if (s5 && s5.isNearWallLever(playerPos)) {
+        if (this.doorPrompt) {
+          if (s5.wallLeverPulled && s5.wallLeverEngagedAge >= 1.8) {
+            if (s5.isNearFuseReceptacle(playerPos) && s5.insertedFuseCount < 3) {
+              this.doorPrompt.classList.remove('hidden');
+              if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+              if (this.doorPromptText) {
+                this.doorPromptText.textContent = `MASTER RECEPTACLE (${s5.insertedFuseCount}/3 FUSES)`;
+              }
+            } else {
+              this.doorPrompt.classList.add('hidden');
+            }
+          } else {
+            this.doorPrompt.classList.remove('hidden');
+            if (this.doorPromptKey) {
+              this.doorPromptKey.style.display = s5.wallLeverPulled ? 'none' : '';
+            }
+            if (this.doorPromptText) {
+              this.doorPromptText.textContent = s5.wallLeverPulled
+                ? 'MAIN LEVER ENGAGED'
+                : 'PULL WALL LEVER DOWN';
+            }
+          }
+        }
+        return;
+      }
+
+      // 3. Master Receptacle status when standing directly in front of receptacle without a fuse
+      if (s5 && s5.isNearFuseReceptacle(playerPos)) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+          if (this.doorPromptText) {
+            const pState = s5.getAct1PowerState();
+            this.doorPromptText.textContent = pState.yardFloodlightsActive
+              ? 'YARD FLOODLIGHTS ONLINE (3/3 FUSES)'
+              : `MASTER RECEPTACLE (${s5.insertedFuseCount}/3 FUSES)`;
+          }
+        }
+        return;
+      }
+
+      // 4. Safe-Room Blast Door Scrubber Panel
+      if (s5 && s5.isNearScrubberPanel(playerPos)) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          const depleted = s5.scrubberBatterySeconds <= 0;
+          if (this.doorPromptKey) this.doorPromptKey.style.display = depleted ? 'none' : '';
+          if (this.doorPromptText) {
+            this.doorPromptText.textContent = depleted
+              ? 'SCRUBBER BATTERY DEPLETED'
+              : `${s5.scrubberActive ? 'OPEN' : 'SEAL'} AIRLOCK SCRUBBER (${Math.ceil(s5.scrubberBatterySeconds)}s)`;
+          }
+        }
+        return;
+      }
+
+      if (this.doorPromptKey) this.doorPromptKey.style.display = '';
+
       // Interior Exit Door at Sector 5 Warehouse: X: 400.0, Y: 31.2, Z: 411.6
-      const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
+      const intDoorPos = s5?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
 
       if (dist < 2.8) {
-        if (this.doorPrompt) {
-          this.doorPrompt.classList.remove('hidden');
-          if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO COURTYARD [E]';
-        }
-        if (dist < 1.35) {
-          this.triggerWhiteScreenTransition('sector5_exterior');
+        if (s5?.scrubberActive) {
+          if (this.doorPrompt) {
+            this.doorPrompt.classList.remove('hidden');
+            if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+            if (this.doorPromptText) this.doorPromptText.textContent = 'AIRLOCK SEALED BY SCRUBBER';
+          }
+        } else {
+          if (this.doorPrompt) {
+            this.doorPrompt.classList.remove('hidden');
+            if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO COURTYARD [E]';
+          }
+          if (dist < 1.35) {
+            this.triggerWhiteScreenTransition('sector5_exterior');
+          }
         }
       } else {
         if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
@@ -822,8 +1168,26 @@ class NuclearOpacityGame {
         }
       }
     } else if (this.isInsideReactor) {
+      const reactor = this.mapLoader.reactorInterior;
+      const nearbyValve = reactor?.getNearbyValve(playerPos);
+      if (nearbyValve) {
+        const v = reactor.valves[nearbyValve];
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = v.locked ? 'none' : '';
+          if (this.doorPromptText) {
+            this.doorPromptText.textContent = v.locked
+              ? `VALVE ${nearbyValve} VENTED`
+              : `HOLD TO VENT VALVE ${nearbyValve} (${Math.round(v.progress * 100)}%)`;
+          }
+        }
+        return;
+      }
+
+      if (this.doorPromptKey) this.doorPromptKey.style.display = '';
+
       // Interior Exit Door at Sector 02 Reactor Dome 1 Airlock (X: 538.5, Y: 31.2, Z: 416.92)
-      const intDoorPos = this.mapLoader.reactorInterior?.interiorDoorPos || new THREE.Vector3(550.0 - 11.5, 31.2, 400.0 + 16.92);
+      const intDoorPos = reactor?.interiorDoorPos || new THREE.Vector3(550.0 - 11.5, 31.2, 400.0 + 16.92);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
 
       if (dist < 2.8) {
@@ -847,12 +1211,20 @@ class NuclearOpacityGame {
       if (dist < 2.8) {
         if (this.doorPrompt) {
           this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = '';
           if (this.doorPromptText) this.doorPromptText.textContent = 'EXIT TO FACILITY GROUNDS [E]';
         }
         if (dist < 1.35) {
           this.triggerWhiteScreenTransition('turbine_exterior');
         }
+      } else if (isPointInTurbineLiveWireTrap(playerPos.x, playerPos.z, playerPos.y)) {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+          if (this.doorPromptText) this.doorPromptText.textContent = 'HIGH-VOLTAGE LIVE WIRE IN FLOODED AISLE';
+        }
       } else {
+        if (this.doorPromptKey) this.doorPromptKey.style.display = '';
         if (this.doorPrompt && !this.doorPrompt.classList.contains('hidden')) {
           this.doorPrompt.classList.add('hidden');
         }
@@ -960,6 +1332,28 @@ class NuclearOpacityGame {
         }
       }
 
+      const stunPanel = this.mapLoader.exteriorProps?.getNearbyStunPanel(playerPos);
+      if (stunPanel) {
+        const res = this.mapLoader.exteriorProps.triggerStunPanel(stunPanel.id);
+        if (res.triggered) {
+          this.audioManager?.playStunShock?.();
+          if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+          if (this.doorPromptText) this.doorPromptText.textContent = `${stunPanel.label} DISCHARGED`;
+        }
+        return;
+      }
+
+      if (this.mapLoader.exteriorProps?.isNearEscapeTruckTailgate(playerPos)) {
+        if (this.mapLoader.exteriorProps.escapeTruckUnlocked) {
+          this.audioManager?.playDoorTransition?.();
+          if (this.doorPromptText) this.doorPromptText.textContent = 'EVACUATION READY // ENGINE RUNNING';
+        } else {
+          if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+          if (this.doorPromptText) this.doorPromptText.textContent = 'ESCAPE TRUCK LOCKED // RESTORE POWER & VENT FIRST';
+        }
+        return;
+      }
+
       const extDoorPos = this.mapLoader.sector5Interior?.exteriorDoorPos || new THREE.Vector3(40.38, 7.25, 29.16);
       const distSector5 = Math.hypot(playerPos.x - extDoorPos.x, playerPos.z - extDoorPos.z);
       if (distSector5 < 3.2) {
@@ -995,13 +1389,51 @@ class NuclearOpacityGame {
         return;
       }
     } else if (this.isInsideSector5) {
-      const intDoorPos = this.mapLoader.sector5Interior?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
+      const s5 = this.mapLoader.sector5Interior;
+      if (s5 && this.fuseManager?.heldItem === 'fuse' && s5.isNearFuseReceptacle(playerPos) && s5.insertedFuseCount < 3) {
+        if (this.fuseManager.consumeHeldFuse(this.flashlight)) {
+          s5.insertNextFuse();
+          this.audioManager?.playBreakerPull?.();
+          if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+          if (this.doorPromptText) {
+            const count = s5.insertedFuseCount;
+            this.doorPromptText.textContent = count >= 3
+              ? '3/3 FUSES SOCKETED'
+              : `FUSE SOCKETED (${count}/3)`;
+          }
+        }
+        return;
+      }
+      if (s5 && !s5.wallLeverPulled && s5.isNearWallLever(playerPos)) {
+        if (s5.triggerWallLever()) {
+          this.audioManager.playBreakerPull();
+          if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
+          if (this.doorPromptText) this.doorPromptText.textContent = 'MAIN LEVER ENGAGED';
+        }
+        return;
+      }
+      if (s5 && s5.isNearScrubberPanel(playerPos)) {
+        const scRes = s5.toggleSafeRoomScrubber();
+        if (scRes.changed) {
+          this.audioManager?.playDoorTransition?.();
+        }
+        return;
+      }
+      const intDoorPos = s5?.interiorDoorPos || new THREE.Vector3(400.0, 31.2, 411.6);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
-      if (dist < 3.2) {
+      if (dist < 3.2 && !s5?.scrubberActive) {
         this.triggerWhiteScreenTransition('sector5_exterior');
       }
     } else if (this.isInsideReactor) {
-      const intDoorPos = this.mapLoader.reactorInterior?.interiorDoorPos || new THREE.Vector3(550.0 - 11.5, 31.2, 400.0 + 16.92);
+      const reactor = this.mapLoader.reactorInterior;
+      const nearbyValve = reactor?.getNearbyValve(playerPos);
+      if (nearbyValve) {
+        if (!reactor.valves[nearbyValve]?.locked) {
+          this.audioManager?.playValveTurn?.();
+        }
+        return;
+      }
+      const intDoorPos = reactor?.interiorDoorPos || new THREE.Vector3(550.0 - 11.5, 31.2, 400.0 + 16.92);
       const dist = Math.hypot(playerPos.x - intDoorPos.x, playerPos.z - intDoorPos.z);
       if (dist < 3.2) {
         this.triggerWhiteScreenTransition('reactor_exterior');
@@ -1382,6 +1814,7 @@ class NuclearOpacityGame {
         }
       } else if (this.isInsideReactor) {
         const pPos = this.playerController.position;
+        const steamMask = this.mapLoader?.reactorInterior?.getSteamHissIntensity(pPos) || 0;
         const distCore = Math.hypot(pPos.x - 550.0, pPos.z - 416.92);
         const distFuel = Math.hypot(pPos.x - 550.0, pPos.z - 383.08);
         const minDist = Math.min(distCore, distFuel);
@@ -1390,7 +1823,7 @@ class NuclearOpacityGame {
           cpm = 65 + Math.floor(intensity * 380 + Math.random() * 25);
           barPct = Math.min(100, Math.round(18 + intensity * 78));
           isHighRad = true;
-          if (Math.random() < 0.15 + intensity * 0.45) {
+          if (Math.random() < (0.15 + intensity * 0.45) * (1 - steamMask * 0.85)) {
             this.audioManager.playGeigerClick(minDist);
           }
         } else {
@@ -1472,6 +1905,34 @@ class NuclearOpacityGame {
       // 3. Update Mobile Controls
       if (this.mobileControls) {
         this.mobileControls.update();
+      }
+
+      // 3.5. Reactor Double-Lock Valve hold progression
+      const reactor = this.mapLoader?.reactorInterior;
+      if (reactor) {
+        if (this.isInsideReactor && this.playerController && !this.isTransitioning) {
+          const nearbyValve = reactor.getNearbyValve(this.playerController.position);
+          const holdingE = Boolean(this.playerController.keys?.interact);
+          this._valveAudioCooldown = Math.max(0, (this._valveAudioCooldown || 0) - delta);
+          for (const id of ['A', 'B']) {
+            if (id === nearbyValve && holdingE && !reactor.valves[id].locked) {
+              const prevLocked = reactor.valves[id].locked;
+              const res = reactor.setValveHoldState(id, true, delta);
+              if (this._valveAudioCooldown <= 0 || (!prevLocked && res?.locked)) {
+                this.audioManager?.playValveTurn?.();
+                this._valveAudioCooldown = 0.45;
+              }
+            } else if (reactor.valves[id].held) {
+              reactor.setValveHoldState(id, false, delta);
+            }
+          }
+        } else {
+          for (const id of ['A', 'B']) {
+            if (reactor.valves[id].held) {
+              reactor.setValveHoldState(id, false, delta);
+            }
+          }
+        }
       }
 
       // 4. Update Map Loader
