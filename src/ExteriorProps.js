@@ -144,6 +144,7 @@ export class ExteriorPropsManager {
     this.parentGroup.add(this.rootGroup);
 
     this.floodlightsActive = false;
+    this.isBlackout = false;
     this.floodlightTowers = [];
 
     this.stunPanels = [];
@@ -328,8 +329,8 @@ export class ExteriorPropsManager {
 
       // 5. Real shadow-casting SpotLight:
       //    - distance = 0: light propagates indefinitely until occluded by walls/buildings
-      //    - castShadow = true (kept constant; intensity toggles 0 <-> 115 to prevent shader recompiles)
-      const light = new THREE.SpotLight(0xfff1d6, 0.0, 0, Math.PI / 2.38, 0.52, 1.2);
+      //    - castShadow = true (kept constant; intensity switches Standby <-> High-Voltage <-> Blackout)
+      const light = new THREE.SpotLight(0xffcf8c, 38.0, 0, Math.PI / 4.2, 0.78, 1.65);
       light.castShadow = true;
       light.shadow.mapSize.set(shadowMapRes, shadowMapRes);
       light.shadow.camera.near = 0.6;
@@ -355,21 +356,62 @@ export class ExteriorPropsManager {
         coneMeshes: [],
       });
     });
+
+    this._applyStreetlightState();
+  }
+
+  _applyStreetlightState() {
+    this.floodlightTowers.forEach((tower) => {
+      if (this.isBlackout) {
+        tower.light.intensity = 0.0;
+        tower.lensMats.forEach((mat) => {
+          mat.color.setHex(0x334155);
+          mat.emissive.setHex(0xfff3d6);
+          mat.emissiveIntensity = 0.0;
+        });
+      } else if (this.floodlightsActive) {
+        tower.light.color.setHex(0xfff1d6);
+        tower.light.intensity = 115.0;
+        tower.light.angle = Math.PI / 3.4;
+        tower.light.penumbra = 0.62;
+        tower.light.decay = 1.25;
+        tower.lensMats.forEach((mat) => {
+          mat.color.setHex(0xfff8eb);
+          mat.emissive.setHex(0xfff3d6);
+          mat.emissiveIntensity = 3.4;
+        });
+      } else {
+        // Dim eerie sodium-amber horror streetlight pool on dark yard paths
+        tower.light.color.setHex(0xffcf8c);
+        tower.light.intensity = 38.0;
+        tower.light.angle = Math.PI / 4.2;
+        tower.light.penumbra = 0.78;
+        tower.light.decay = 1.65;
+        tower.lensMats.forEach((mat) => {
+          mat.color.setHex(0xffdfa8);
+          mat.emissive.setHex(0xffc878);
+          mat.emissiveIntensity = 1.35;
+        });
+      }
+    });
   }
 
   /**
-   * Switches the 3 City Streetlights ON or OFF cleanly without altering light/shadow setup.
+   * Switches the 3 City Streetlights between Horror Standby and High-Voltage Powered ON.
    * @param {boolean} active
    */
   setYardFloodlightsActive(active) {
     this.floodlightsActive = Boolean(active);
-    this.floodlightTowers.forEach((tower) => {
-      tower.light.intensity = this.floodlightsActive ? 115.0 : 0.0;
-      tower.lensMats.forEach((mat) => {
-        mat.color.setHex(this.floodlightsActive ? 0xfff8eb : 0x334155);
-        mat.emissiveIntensity = this.floodlightsActive ? 3.4 : 0.0;
-      });
-    });
+    this._applyStreetlightState();
+  }
+
+  /**
+   * Cuts all 3 City Streetlights strictly to 0 during Facility Blackout, restoring previous state when cleared.
+   * @param {boolean} blackout
+   */
+  setBlackout(blackout) {
+    this.isBlackout = Boolean(blackout);
+    this._applyStreetlightState();
   }
 
   // =========================================================================

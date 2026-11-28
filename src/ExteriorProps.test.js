@@ -55,7 +55,7 @@ test('Exterior gravel zones classify paths & substation yard and emit gravel_cru
   assert.equal(normalCalls, 0);
 });
 
-test('ExteriorPropsManager builds 3 shadow-casting 90-degree City Streetlights (OFF -> ON) with infinite range until blocked', () => {
+test('ExteriorPropsManager builds 3 shadow-casting 90-degree City Streetlights (Standby -> ON -> Blackout) with infinite range until blocked', () => {
   const parentGroup = new THREE.Group();
   const colliders = [];
   const props = new ExteriorPropsManager(parentGroup, colliders);
@@ -63,26 +63,38 @@ test('ExteriorPropsManager builds 3 shadow-casting 90-degree City Streetlights (
   assert.equal(props.floodlightTowers.length, FLOODLIGHT_TOWER_CONFIGS.length);
   assert.equal(props.floodlightTowers.length, 3);
   assert.equal(props.floodlightsActive, false);
+  assert.equal(props.isBlackout, false);
 
   for (const t of props.floodlightTowers) {
     assert.equal(t.light.isSpotLight, true, 'Streetlight must use a directional downward SpotLight');
-    assert.equal(t.light.intensity, 0.0, 'Streetlight must start OFF');
+    assert.ok(
+      t.light.intensity > 25.0 && t.light.intensity < 90.0,
+      `Streetlight must start in dim horror standby pool (got ${t.light.intensity})`
+    );
     assert.equal(t.light.castShadow, true, 'Streetlight must cast shadows so light stops at walls');
     assert.equal(t.light.distance, 0, 'Streetlight distance must be 0 (infinite until blocked)');
     assert.equal(t.coneMeshes.length, 0, 'Streetlight must not render fake translucent cone meshes');
+    assert.ok(t.lensMats[0].emissiveIntensity > 1.0);
   }
 
   props.setYardFloodlightsActive(true);
   assert.equal(props.floodlightsActive, true);
   for (const t of props.floodlightTowers) {
-    assert.ok(t.light.intensity > 50.0, 'Streetlight SpotLight must illuminate strongly when powered ON');
-    assert.ok(t.lensMats[0].emissiveIntensity > 2.0);
+    assert.ok(t.light.intensity > 100.0, 'Streetlight SpotLight must illuminate strongly when powered ON');
+    assert.ok(t.lensMats[0].emissiveIntensity > 2.5);
   }
 
+  props.setBlackout(true);
+  assert.equal(props.isBlackout, true);
+  for (const t of props.floodlightTowers) {
+    assert.equal(t.light.intensity, 0.0, 'Streetlight must cut completely during Blackout');
+    assert.equal(t.lensMats[0].emissiveIntensity, 0.0);
+  }
+
+  props.setBlackout(false);
   props.setYardFloodlightsActive(false);
   for (const t of props.floodlightTowers) {
-    assert.equal(t.light.intensity, 0.0);
-    assert.equal(t.lensMats[0].emissiveIntensity, 0.0);
+    assert.ok(t.light.intensity > 25.0 && t.light.intensity < 90.0);
   }
 });
 

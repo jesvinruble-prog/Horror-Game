@@ -2123,39 +2123,39 @@ export class Room4Interior {
   // =========================================================================
 
   _buildLightingAndAtmosphere() {
-    // 1. Soft industrial ambient & sky/ground fill + overhead clerestory sun/moon fill
-    const ambient = new THREE.AmbientLight(0xdbeafe, 0.50);
+    // 1. Oppressive horror ambient & faint high-bay rim fill
+    const ambient = new THREE.AmbientLight(0x131d29, 0.03);
     ambient.name = 'Room4AmbientLight';
     this.group.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1c2530, 0.55);
+    const hemi = new THREE.HemisphereLight(0x1a2636, 0x06090d, 0.04);
     this.group.add(hemi);
 
-    const dirLight = new THREE.DirectionalLight(0xf1f5f9, 0.72);
+    const dirLight = new THREE.DirectionalLight(0x9fb6cf, 0.05);
     dirLight.position.set(8, 20, -6);
     this.group.add(dirLight);
 
     // 2. Central Crater Cherenkov Blue PointLight (PointLight #1)
-    this.cherenkovLight = new THREE.PointLight(0x00d8ff, 5.8, 22.0);
+    this.cherenkovLight = new THREE.PointLight(0x00d8ff, 2.2, 16.0, 2.0);
     this.cherenkovLight.position.set(0, 1.95, 0);
     this.group.add(this.cherenkovLight);
 
-    // 3. Back Raised Control Desk Task PointLight (PointLight #2 - highlights empty switch spot)
-    const deskLight = new THREE.PointLight(0xfef3c7, 2.9, 16.0);
+    // 3. Back Raised Control Desk Task PointLight (PointLight #2 - highlights switchboard spot)
+    const deskLight = new THREE.PointLight(0xfef3c7, 0.65, 9.0, 2.0);
     deskLight.position.set(0, 4.0, ROOM4_CONFIG.deskPlatform.centerZ - 0.8);
     this.group.add(deskLight);
 
     // 4. Entrance Oversized Airlock PointLight (PointLight #3)
-    const entryLight = new THREE.PointLight(0xfef08a, 1.9, 14.0);
+    const entryLight = new THREE.PointLight(0xffcf8c, 0.42, 7.0, 2.0);
     entryLight.position.set(this.doorLocalX, 3.8, -this.depth / 2 + 1.2);
     this.group.add(entryLight);
 
     // 5. West & East High-Bay Industrial Fill PointLights (PointLights #4 & #5)
-    const westLight = new THREE.PointLight(0xbae6fd, 1.8, 24.0);
+    const westLight = new THREE.PointLight(0xbae6fd, 0.22, 14.0, 2.0);
     westLight.position.set(-10.5, 11.0, 0.5);
     this.group.add(westLight);
 
-    const eastLight = new THREE.PointLight(0xfde68a, 1.8, 24.0);
+    const eastLight = new THREE.PointLight(0xfde68a, 0.22, 14.0, 2.0);
     eastLight.position.set(10.5, 11.0, 0.5);
     this.group.add(eastLight);
 
@@ -2187,7 +2187,7 @@ export class Room4Interior {
     // Pulse Cherenkov blue crater radiation glow
     const pulse = 1.0 + Math.sin(time * 3.4) * 0.22 + Math.sin(time * 7.1) * 0.08;
     if (this.cherenkovLight) {
-      this.cherenkovLight.intensity = 3.6 * pulse;
+      this.cherenkovLight.intensity = 1.8 * pulse;
     }
     for (const ringMat of this.craterGlowRings) {
       ringMat.opacity = 0.26 + Math.sin(time * 3.4) * 0.12;

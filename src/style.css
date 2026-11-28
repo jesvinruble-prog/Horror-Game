@@ -37,7 +37,7 @@ html, body {
   z-index: 1;
 }
 
-/* CRT SCANLINE & VIGNETTE POST-PROCESSING OVERLAY */
+/* POST-PROCESSING OVERLAY (Disabled radial vignette so darkness & flashlight come strictly from 3D world lighting) */
 .crt-overlay {
   position: fixed;
   top: 0;
@@ -46,20 +46,11 @@ html, body {
   height: 100vh;
   pointer-events: none;
   z-index: 10;
-  background: 
-    radial-gradient(circle at center, transparent 45%, rgba(0, 0, 0, 0.72) 80%, rgba(0, 0, 0, 0.96) 100%),
-    repeating-linear-gradient(
-      0deg,
-      rgba(0, 0, 0, 0.28) 0px,
-      rgba(0, 0, 0, 0.28) 1.5px,
-      transparent 1.5px,
-      transparent 3px
-    );
-  mix-blend-mode: multiply;
-  opacity: 0.95;
+  background: transparent;
+  opacity: 0;
 }
 
-/* SUBTLE NOISE GRAIN */
+/* SUBTLE NOISE GRAIN (Non-vignetted) */
 .noise-overlay {
   position: fixed;
   top: 0;
@@ -68,8 +59,8 @@ html, body {
   height: 100vh;
   pointer-events: none;
   z-index: 11;
-  background: radial-gradient(circle, rgba(30, 40, 30, 0.05) 0%, rgba(0, 0, 0, 0.4) 100%);
-  opacity: 0.6;
+  background: transparent;
+  opacity: 0;
 }
 
 /* HUD LAYER */

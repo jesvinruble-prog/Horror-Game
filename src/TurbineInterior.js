@@ -3194,7 +3194,7 @@ export class TurbineInterior {
     exitSign.position.set(0, 2.95, -vestDepth + 0.15);
     vestGroup.add(exitSign);
 
-    const airlockLight = new THREE.PointLight(0xfef08a, 1.4, 7.0);
+    const airlockLight = new THREE.PointLight(0xfef08a, 0.35, 4.5, 2.0);
     airlockLight.position.set(0, vestHeight - 0.4, -vestDepth / 2);
     vestGroup.add(airlockLight);
 
@@ -3209,24 +3209,24 @@ export class TurbineInterior {
     const L = this.length;
     const H = this.height;
 
-    // Balanced industrial ambient & fill so textures, specular highlights, and depth pop
-    const hallAmbient = new THREE.AmbientLight(0xdbeafe, 0.65);
+    // Dark industrial horror lighting so shadowed aisles require the player's flashlight
+    const hallAmbient = new THREE.AmbientLight(0x16202c, 0.03);
     hallAmbient.name = 'TurbineHallAmbientLight';
     this.group.add(hallAmbient);
 
-    const hallHemi = new THREE.HemisphereLight(0xe0f2fe, 0x28313b, 0.60);
+    const hallHemi = new THREE.HemisphereLight(0x1d2b3a, 0x090c10, 0.04);
     this.group.add(hallHemi);
 
-    const topDirLight = new THREE.DirectionalLight(0xfff7ed, 0.95);
+    const topDirLight = new THREE.DirectionalLight(0x9cb4cc, 0.05);
     topDirLight.position.set(6, 28, -8);
     this.group.add(topDirLight);
 
-    // Entry vestibule warm welcome light
-    const entryLight = new THREE.PointLight(0xfef3c7, 2.0, 14.0);
+    // Dim entry threshold emergency bulb
+    const entryLight = new THREE.PointLight(0xffcf8c, 0.45, 7.5, 2.0);
     entryLight.position.set(0, 3.4, -19.5);
     this.group.add(entryLight);
 
-    // High-bay industrial pendant luminaires (spaced in two rows along the hall)
+    // Dim industrial pendant luminaires along the turbine hall
     const rowX = [-7.0, 7.0];
     const spacingZ = 12.0;
 
@@ -3244,15 +3244,15 @@ export class TurbineInterior {
         bulb.position.set(x, H - 1.4, z);
         this.group.add(bulb);
 
-        const light = new THREE.PointLight(0xffedd5, 2.0, 26.0);
+        const light = new THREE.PointLight(0xffcf99, 0.24, 13.0, 2.0);
         light.position.set(x, H - 2.0, z);
         this.group.add(light);
       }
     }
 
-    // Focused overhead spotlights onto the Turbo-Generator train
+    // Subtle overhead spotlights onto the Turbo-Generator train
     for (let sz of [-8.0, 2.0, 11.0]) {
-      const spot = new THREE.SpotLight(0xecfeff, 3.2, 28.0, Math.PI / 4, 0.35, 1.1);
+      const spot = new THREE.SpotLight(0x94d2e6, 0.55, 18.0, Math.PI / 4, 0.55, 2.0);
       spot.position.set(0, H - 1.5, sz);
       spot.target.position.set(0, 2.5, sz);
       this.group.add(spot);

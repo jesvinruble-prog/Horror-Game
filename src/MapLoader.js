@@ -309,8 +309,8 @@ export class MapLoader {
     luminaireLens.position.set(0, 1.55, 0.22);
     doorPortalGroup.add(luminaireLens);
 
-    // Tight threshold bulkhead light (kept compact so it does not bleed through walls)
-    this.sector5DoorLight = new THREE.PointLight(0xf2f6ff, 0.95, 3.2, 1.8);
+    // Tight threshold bulkhead light (dimmed for horror atmosphere; does not bleed through walls)
+    this.sector5DoorLight = new THREE.PointLight(0xf2f6ff, 0.42, 2.8, 2.0);
     this.sector5DoorLight.position.set(0, 1.48, 0.28);
     doorPortalGroup.add(this.sector5DoorLight);
 
@@ -369,7 +369,7 @@ export class MapLoader {
 
     // Enable environment reflections and specular response with dark shadow preservation
     if (mat.isMeshStandardMaterial || mat.isMeshPhysicalMaterial) {
-      mat.envMapIntensity = 0.2;
+      mat.envMapIntensity = 0.08;
     }
 
     // Preserve texture map colors if present
@@ -1105,7 +1105,7 @@ export class MapLoader {
 
               const mat = child.material.clone ? child.material.clone() : child.material;
               mat.side = THREE.DoubleSide;
-              mat.envMapIntensity = 0.25;
+              mat.envMapIntensity = 0.08;
 
               // Only low-poly solid posts/curbs (01_2_01_0, 64 tris) cast shadows; skip 3,280-tri lattice (02_02_0) & wire plane (01_01_0)
               const isSolidPost = (child.name || '').includes('01_2_01_0');
@@ -1284,7 +1284,7 @@ export class MapLoader {
       this.mapGroup.add(this.reactorBeacon);
       this.exteriorSectionManager.registerDynamicObject('reactorBeacon', this.reactorBeacon, { padding: 1.0 });
 
-      const beaconLight = new THREE.PointLight(0xff1111, 2.2, 50);
+      const beaconLight = new THREE.PointLight(0xff1111, 0.9, 24, 2.0);
       beaconLight.position.set(0, 50, -10);
       this.mapGroup.add(beaconLight);
     }

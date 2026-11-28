@@ -543,6 +543,9 @@ export class PlayerCharacterModel {
     };
     this.characterHeldFlashlight = null;
     this.characterHeldFuse = null;
+    this.flashlightNozzleAnchor = null;
+    this.flashlightLensGlowMesh = null;
+    this.flashlightLensGlowMat = null;
     this._attachedFlashlightGlb = false;
     this._attachedFuseGlb = false;
 
@@ -639,9 +642,60 @@ export class PlayerCharacterModel {
     if (this.characterHeldFlashlight) {
       this.characterHeldFlashlight.visible = hasRiggedChar && !holdingFuse;
     }
+    if (this.flashlightLensGlowMesh && this.flashlightLensGlowMat) {
+      const beamOn = Boolean(
+        hasRiggedChar &&
+        !holdingFuse &&
+        this.flashlight?.isOn &&
+        (this.flashlight?.battery ?? 0) > 0 &&
+        !this.flashlight?.isFlickering
+      );
+      this.flashlightLensGlowMesh.visible = beamOn;
+      this.flashlightLensGlowMat.opacity = beamOn ? 0.72 : 0.0;
+    }
     if (this.characterHeldFuse) {
       this.characterHeldFuse.visible = hasRiggedChar && holdingFuse;
     }
+  }
+
+  /**
+   * Returns the world-tracked Object3D positioned directly at the 3D flashlight lens tip
+   * when held by the rigged character, or null if falling back to viewmodel.
+   * @returns {THREE.Object3D|null}
+   */
+  getFlashlightNozzleAnchor() {
+    if (
+      this.modelLoaded &&
+      this.characterHeldFlashlight &&
+      this.characterHeldFlashlight.visible &&
+      this.flashlightNozzleAnchor
+    ) {
+      return this.flashlightNozzleAnchor;
+    }
+    return null;
+  }
+
+  /**
+   * Returns chest/shoulder origin and forward aim vector for 3rd-person beam targeting.
+   * @returns {{ aimOrigin: THREE.Vector3, aimForward: THREE.Vector3 } | null}
+   */
+  getAimState() {
+    if (this.viewMode !== 'third' || !this.playerController) return null;
+    const pc = this.playerController;
+    const yaw = pc.yaw ?? 0;
+    const pitch = THREE.MathUtils.clamp((pc.pitch ?? 0) * 0.72, -0.55, 0.55);
+    const cosP = Math.cos(pitch);
+    const aimForward = new THREE.Vector3(
+      -Math.sin(yaw) * cosP,
+      Math.sin(pitch),
+      -Math.cos(yaw) * cosP
+    ).normalize();
+    const aimOrigin = new THREE.Vector3(
+      pc.position.x,
+      pc.position.y + (pc.currentEyeHeight ?? this.eyeHeight) * 0.88,
+      pc.position.z
+    );
+    return { aimOrigin, aimForward };
   }
 
   _syncBodyDebugAttributes() {
@@ -811,6 +865,52 @@ export class PlayerCharacterModel {
           }
         });
         this.characterHeldFlashlight.add(styledFlash);
+        this.characterHeldFlashlight.updateMatrixWorld(true);
+
+        // Locate front lens tip of the styled flashlight inside CharacterHandHeldFlashlight space
+        styledFlash.updateMatrixWorld(true);
+        const invFlashGroup = this.characterHeldFlashlight.matrixWorld.clone().invert();
+        const styledBox = new THREE.Box3().setFromObject(styledFlash).applyMatrix4(invFlashGroup);
+
+        let lensBox = null;
+        styledFlash.traverse((c) => {
+          if (!c.isMesh) return;
+          const m = Array.isArray(c.material) ? c.material[0] : c.material;
+          const mName = m?.name || '';
+          if (/02___default|lens|glass|bulb/i.test(mName) || (m && m.emissiveIntensity > 0.2)) {
+            const b = new THREE.Box3().setFromObject(c).applyMatrix4(invFlashGroup);
+            lensBox = lensBox ? lensBox.union(b) : b;
+          }
+        });
+
+        const tipX = lensBox ? (lensBox.min.x + lensBox.max.x) * 0.5 : 0.012;
+        const tipZ = lensBox ? (lensBox.min.z + lensBox.max.z) * 0.5 : 0.018;
+        const tipY = (lensBox ? lensBox.max.y : styledBox.max.y) + 0.025;
+
+        const nozzleAnchor = new THREE.Object3D();
+        nozzleAnchor.name = 'CharacterFlashlightNozzleAnchor';
+        nozzleAnchor.position.set(tipX, tipY, tipZ);
+        this.characterHeldFlashlight.add(nozzleAnchor);
+        this.flashlightNozzleAnchor = nozzleAnchor;
+
+        const lensDiscMat = new THREE.MeshBasicMaterial({
+          color: 0xffefcf,
+          transparent: true,
+          opacity: 0.72,
+          side: THREE.DoubleSide,
+          toneMapped: false,
+        });
+        const lensDisc = new THREE.Mesh(
+          new THREE.CircleGeometry(0.022 * invCharScale, 14),
+          lensDiscMat
+        );
+        lensDisc.rotation.x = -Math.PI / 2;
+        lensDisc.position.set(tipX, tipY - 0.028, tipZ);
+        lensDisc.name = 'CharacterFlashlightLensEmitter';
+        this.characterHeldFlashlight.add(lensDisc);
+        this.flashlightLensGlowMesh = lensDisc;
+        this.flashlightLensGlowMat = lensDiscMat;
+
         this._attachedFlashlightGlb = true;
       }
     }

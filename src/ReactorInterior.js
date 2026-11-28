@@ -120,12 +120,12 @@ export class ReactorInterior {
     this._buildDoubleLockValves();
     this._buildSteamEmitters();
 
-    // Ambient and directional lighting for full visibility inside the twin containment domes
-    const reactorAmbient = new THREE.AmbientLight(0xd1d5db, 0.55);
+    // Dim survival-horror lighting inside the twin containment domes so flashlight beam dominates
+    const reactorAmbient = new THREE.AmbientLight(0x18222e, 0.035);
     reactorAmbient.name = 'ReactorComplexAmbientLight';
     this.group.add(reactorAmbient);
 
-    const reactorDir = new THREE.DirectionalLight(0xffedd5, 0.60);
+    const reactorDir = new THREE.DirectionalLight(0x8ea4bd, 0.06);
     reactorDir.position.set(4.0, this.domeHeight - 2, 0);
     reactorDir.target.position.set(0, 2.0, 0);
     this.group.add(reactorDir);
@@ -902,7 +902,7 @@ export class ReactorInterior {
     exitSign.position.set(-vestD + 0.25, 2.9, 0);
     vestGroup.add(exitSign);
 
-    const exitLight = new THREE.PointLight(0x22c55e, 1.2, 5.0);
+    const exitLight = new THREE.PointLight(0x22c55e, 0.55, 4.0, 2.0);
     exitLight.position.set(-vestD + 0.6, 2.8, 0);
     vestGroup.add(exitLight);
 
@@ -922,12 +922,12 @@ export class ReactorInterior {
     lampGroup.add(bell);
 
     const bulbGeo = new THREE.SphereGeometry(0.18, 12, 12);
-    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffedd5, toneMapped: false });
+    const bulbMat = new THREE.MeshBasicMaterial({ color: 0xffe4bd, toneMapped: false });
     const bulb = new THREE.Mesh(bulbGeo, bulbMat);
     bulb.position.set(0, -0.1, 0);
     lampGroup.add(bulb);
 
-    const light = new THREE.PointLight(0xffedd5, 1.4, 24.0);
+    const light = new THREE.PointLight(0xffcf99, 0.32, 13.0, 2.0);
     light.position.set(0, -0.4, 0);
     lampGroup.add(light);
 

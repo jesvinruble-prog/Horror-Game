@@ -79,12 +79,12 @@ class NuclearOpacityGame {
       }
     })();
 
-    // Scene setup with atmospheric deep night sky
+    // Scene setup with oppressive abyssal horror night sky
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0c121c);
+    this.scene.background = new THREE.Color(0x030508);
 
-    // Atmospheric night fog providing depth without pitch-black harsh cutoff
-    this.scene.fog = new THREE.FogExp2(0x0c121c, 0.018);
+    // Dense survival-horror night fog so distant unlit geometry dissolves into darkness
+    this.scene.fog = new THREE.FogExp2(0x030508, 0.031);
 
     // Camera setup
     this.camera = new THREE.PerspectiveCamera(
@@ -113,32 +113,34 @@ class NuclearOpacityGame {
     this.renderer.shadowMap.enabled = !this.isSoftwareGl;
     this.renderer.shadowMap.type = this.isMobileOrTablet ? THREE.BasicShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 0.96;
 
     // Modern color management
     if ('outputColorSpace' in this.renderer) {
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     }
 
-    // Studio environment reflection for PBR metallic realism
+    // Subtle metallic IBL rim reflection (heavily damped so dark horror shadows remain pitch-dark)
     try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+      if ('environmentIntensity' in this.scene) {
+        this.scene.environmentIntensity = 0.05;
+      }
       pmrem.dispose();
     } catch {
       // Fallback if RoomEnvironment is not available
     }
 
-    // Baseline ambient night illumination (soft facility security with dark shadows)
-    this.ambientLight = new THREE.AmbientLight(0x141c28, 0.12);
+    // Dim horror baseline ambient & sky fill (unlit areas sink into deep shadow)
+    this.ambientLight = new THREE.AmbientLight(0x0c131d, 0.025);
     this.scene.add(this.ambientLight);
 
-    // Hemispherical natural sky-to-ground fill (subtle cool night sky, dark ground bounce)
-    this.hemiLight = new THREE.HemisphereLight(0x222e3d, 0x0c120e, 0.10);
+    this.hemiLight = new THREE.HemisphereLight(0x141d29, 0x05080a, 0.035);
     this.scene.add(this.hemiLight);
 
-    // Directional moonlight for authentic outdoor silhouettes without washing out flashlight shadows
-    this.moonLight = new THREE.DirectionalLight(0xa0b8d8, 0.28);
+    // Faint cold moonlight for distant industrial tower silhouettes only
+    this.moonLight = new THREE.DirectionalLight(0x7a96bd, 0.075);
     this.moonLight.position.set(40, 80, 50);
     this.moonLight.castShadow = !this.isSoftwareGl;
     if (this.moonLight.castShadow) {
@@ -206,8 +208,11 @@ class NuclearOpacityGame {
     this.playerController.resetToSpawn();
     this.playerController.onInteractPressed = () => this._handleInteraction();
 
-    // 4. Flashlight attached to camera
-    this.flashlight = new Flashlight(this.camera, this.audioManager);
+    // 4. Flashlight with physical world-space beam anchored to held 3D flashlight
+    this.flashlight = new Flashlight(this.camera, this.audioManager, {
+      scene: this.scene,
+      isSoftwareGl: this.isSoftwareGl,
+    });
 
     // 5. Mobile & Tablet tactical virtual controls (Touch devices only)
     this.mobileControls = new MobileControls(this);
@@ -818,22 +823,46 @@ class NuclearOpacityGame {
         false,
         false
       );
+      this._syncFlashlightWorldBeam();
     }
     this.camera.updateMatrixWorld(true);
     this.renderer?.render(this.scene, this.camera);
   }
 
+  _syncFlashlightWorldBeam() {
+    if (!this.flashlight) return;
+    const pcm = this.playerCharacterModel;
+    const aim = pcm?.getAimState?.() || null;
+    this.flashlight.syncWorldBeam({
+      nozzleAnchor: pcm?.getFlashlightNozzleAnchor?.() || null,
+      camera: this.camera,
+      viewMode: pcm?.viewMode || 'first',
+      colliders: this.mapLoader?.colliders || null,
+      aimOrigin: aim?.aimOrigin || null,
+      aimForward: aim?.aimForward || null,
+    });
+  }
+
   _syncRoomAtmosphere() {
-    if (this.isInsideRoom2) {
+    const isInsideAny =
+      this.isInsideSector5 ||
+      this.isInsideReactor ||
+      this.isInsideSector3 ||
+      this.isInsideRoom4 ||
+      this.isInsideRoom2;
+
+    if (isInsideAny) {
       if (this.moonLight) this.moonLight.intensity = 0.0;
-      if (this.ambientLight) this.ambientLight.intensity = 0.015;
-      if (this.hemiLight) this.hemiLight.intensity = 0.02;
-      if (this.scene?.fog) this.scene.fog.density = 0.052;
+      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.004 : 0.015;
+      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.006 : 0.020;
+      if (this.scene?.fog) {
+        this.scene.fog.density = this.isInsideRoom2 ? 0.052 : (this.isBlackout ? 0.055 : 0.036);
+      }
     } else {
-      if (this.moonLight) this.moonLight.intensity = 0.28;
-      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.12;
-      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.01 : 0.10;
-      if (this.scene?.fog) this.scene.fog.density = this.isBlackout ? 0.055 : 0.018;
+      if (this.moonLight) this.moonLight.intensity = this.isBlackout ? 0.012 : 0.075;
+      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.025;
+      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.008 : 0.035;
+      if (this.scene?.fog) this.scene.fog.density = this.isBlackout ? 0.055 : 0.031;
     }
   }
 
@@ -844,9 +873,8 @@ class NuclearOpacityGame {
 
   toggleBlackout() {
     this.isBlackout = !this.isBlackout;
-    this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.12;
-    this.hemiLight.intensity = this.isBlackout ? 0.01 : 0.10;
-    this.scene.fog.density = this.isBlackout ? 0.055 : 0.038;
+    this.mapLoader?.exteriorProps?.setBlackout?.(this.isBlackout);
+    this._syncRoomAtmosphere();
     this.audioManager.toggleBlackoutHum(this.isBlackout);
 
     const btn = document.getElementById('btn-blackout');
@@ -1945,7 +1973,7 @@ class NuclearOpacityGame {
         this.fuseManager.update(delta, time);
       }
 
-      // 4.7. Update Player Character Model & Animations (1st / 3rd person)
+      // 4.7. Update Player Character Model & Animations (1st / 3rd person) + Sync 3D Flashlight World Beam
       if (this.playerCharacterModel && this.playerController) {
         this.playerCharacterModel.update(
           delta,
@@ -1955,6 +1983,7 @@ class NuclearOpacityGame {
           this.playerController.keys.sprint && !this.playerController.isExhausted
         );
       }
+      this._syncFlashlightWorldBeam();
 
       // 4.5. Update Dog Companion (AnimationMixer, Nameplate Billboard & Sector Visibility)
       if (this.dogCompanion) {

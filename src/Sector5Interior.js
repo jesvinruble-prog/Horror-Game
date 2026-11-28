@@ -748,7 +748,7 @@ export class Sector5Interior {
     radGroup.add(spillMesh);
 
     // Eerie glowing radioactive point light
-    this.radBarrelLight = new THREE.PointLight(0x44ff55, 1.2, 7.0);
+    this.radBarrelLight = new THREE.PointLight(0x44ff55, 0.55, 5.5, 2.0);
     this.radBarrelLight.position.set(0.5, 1.2, -0.4);
     radGroup.add(this.radBarrelLight);
 
@@ -818,7 +818,7 @@ export class Sector5Interior {
       tube.position.y = -0.06;
       fixture.add(tube);
 
-      const pLight = new THREE.PointLight(0xddeeff, 1.2, 16.0);
+      const pLight = new THREE.PointLight(0xddeeff, 0.20, 9.5, 2.0);
       pLight.position.set(0, -0.25, 0);
       pLight.castShadow = true;
       fixture.add(pLight);
@@ -870,7 +870,7 @@ export class Sector5Interior {
     this.alarmBeacon.position.set(0, 4.2, 0.15);
     doorGroup.add(this.alarmBeacon);
 
-    const beaconLight = new THREE.PointLight(0xff1111, 0.8, 6.0);
+    const beaconLight = new THREE.PointLight(0xff1111, 0.45, 5.0, 2.0);
     beaconLight.position.set(0, 4.2, 0.35);
     doorGroup.add(beaconLight);
 
@@ -964,8 +964,8 @@ export class Sector5Interior {
     this.group.add(colMesh);
     this.colliders.push(colMesh);
 
-    // Dedicated high-bay task luminaire softly lighting the fusebox, lever, & 3-fuse receptacle face
-    const taskLight = new THREE.PointLight(0xfff5e6, 1.0, 7.5, 1.5);
+    // Dim emergency task luminaire softly silhouetting the fusebox, lever, & 3-fuse receptacle face
+    const taskLight = new THREE.PointLight(0xffdfba, 0.38, 4.8, 2.0);
     taskLight.position.set(0.15, 2.85, -10.0);
     this.group.add(taskLight);
 
@@ -1496,15 +1496,15 @@ export class Sector5Interior {
       this.flickerTime += delta;
       // Stochastically flicker every few seconds
       const isFlickering = (Math.sin(time * 28.0) > 0.82) || (Math.sin(time * 7.5) < -0.92);
-      this.flickerLight.intensity = isFlickering ? 0.15 : 1.25;
+      this.flickerLight.intensity = isFlickering ? 0.04 : 0.22;
       if (this.flickerFixtureTube) {
-        this.flickerFixtureTube.material.emissiveIntensity = isFlickering ? 0.3 : 2.0;
+        this.flickerFixtureTube.material.emissiveIntensity = isFlickering ? 0.15 : 0.75;
       }
     }
 
     // 3. Radioactive coolant pulsing aura
     if (this.radBarrelLight) {
-      this.radBarrelLight.intensity = 1.0 + 0.35 * Math.sin(time * 4.5);
+      this.radBarrelLight.intensity = 0.55 + 0.18 * Math.sin(time * 4.5);
     }
 
     // 4. Smooth downward mechanical sweep of the Sector 5 wall lever when triggered

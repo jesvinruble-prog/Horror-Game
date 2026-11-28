@@ -400,8 +400,8 @@ export class DogCompanion {
    * Attaches dedicated soft overhead lighting for crystal clear night visibility.
    */
   _attachCollarLight() {
-    // Warm overhead lantern luminaire directly illuminating the dog companion model
-    const areaLight = new THREE.PointLight(0xfff0dd, 2.6, 12.0, 1.2);
+    // Subtle localized lantern glow keeping Ritchie readable without flooding the dark courtyard
+    const areaLight = new THREE.PointLight(0xfff0dd, 0.55, 5.5, 2.0);
     areaLight.position.set(0, 2.2, 0);
     this.group.add(areaLight);
   }
