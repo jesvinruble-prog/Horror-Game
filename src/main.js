@@ -86,10 +86,10 @@ class NuclearOpacityGame {
 
     // Scene setup with oppressive abyssal horror night sky
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x030508);
+    this.scene.background = new THREE.Color(0x0a1220);
 
     // Dense survival-horror night fog so distant unlit geometry dissolves into darkness
-    this.scene.fog = new THREE.FogExp2(0x030508, 0.031);
+    this.scene.fog = new THREE.FogExp2(0x0a1220, 0.0135);
 
     // Camera setup
     this.camera = new THREE.PerspectiveCamera(
@@ -138,14 +138,14 @@ class NuclearOpacityGame {
     }
 
     // Dim horror baseline ambient & sky fill (unlit areas sink into deep shadow)
-    this.ambientLight = new THREE.AmbientLight(0x0c131d, 0.025);
+    this.ambientLight = new THREE.AmbientLight(0x1a2740, 0.16);
     this.scene.add(this.ambientLight);
 
-    this.hemiLight = new THREE.HemisphereLight(0x141d29, 0x05080a, 0.035);
+    this.hemiLight = new THREE.HemisphereLight(0x2a3d5c, 0x0a0f14, 0.24);
     this.scene.add(this.hemiLight);
 
     // Faint cold moonlight for distant industrial tower silhouettes only
-    this.moonLight = new THREE.DirectionalLight(0x7a96bd, 0.075);
+    this.moonLight = new THREE.DirectionalLight(0x8fa9d0, 0.6);
     this.moonLight.position.set(40, 80, 50);
     this.moonLight.castShadow = !this.isSoftwareGl;
     if (this.moonLight.castShadow) {
@@ -962,12 +962,18 @@ class NuclearOpacityGame {
       if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.006 : 0.020;
       if (this.scene?.fog) {
         this.scene.fog.density = this.isInsideRoom2 ? 0.052 : (this.isBlackout ? 0.055 : 0.036);
+        this.scene.fog.color.setHex(0x030508);
+        if (this.scene.background?.setHex) this.scene.background.setHex(0x030508);
       }
     } else {
-      if (this.moonLight) this.moonLight.intensity = this.isBlackout ? 0.012 : 0.075;
-      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.025;
-      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.008 : 0.035;
-      if (this.scene?.fog) this.scene.fog.density = this.isBlackout ? 0.055 : 0.031;
+      if (this.moonLight) this.moonLight.intensity = this.isBlackout ? 0.012 : 0.6;
+      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.16;
+      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.008 : 0.24;
+      if (this.scene?.fog) {
+        this.scene.fog.density = this.isBlackout ? 0.055 : 0.0135;
+        this.scene.fog.color.setHex(this.isBlackout ? 0x030508 : 0x0a1220);
+        if (this.scene.background?.setHex) this.scene.background.setHex(this.isBlackout ? 0x030508 : 0x0a1220);
+      }
     }
   }
 
