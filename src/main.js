@@ -13,6 +13,8 @@ import { Flashlight } from './Flashlight.js';
 import { MobileControls } from './MobileControls.js';
 import { CullingSystem } from './CullingSystem.js';
 import { DogCompanion } from './DogCompanion.js';
+import { MonsterCage, yawToFace } from './MonsterCage.js';
+import { Monster, MS as MONSTER_STATE } from './Monster.js';
 import { computeRoom4RadiationIntensity } from './Room4Interior.js';
 import { FuseManager, findFuseWarpStandPosition } from './FuseManager.js';
 import { PlayerCharacterModel } from './PlayerCharacterModel.js';
@@ -34,6 +36,9 @@ class NuclearOpacityGame {
     this.isTransitioning = false;
     this.cullingSystem = null;
     this.dogCompanion = null;
+    this.monsterCage = null;
+    this.monster = null;
+    this._monsterTarget = null;
     this._warmedExteriorVersion = -1;
     this._warmedDogGlb = false;
     this._fuseWarpIndex = -1;
@@ -233,6 +238,9 @@ class NuclearOpacityGame {
       });
     }
 
+    // 6.5. Caged monster near the spawn (cage + animated model + hunting AI)
+    this._initMonster();
+
     // 7. Electronic Fuse & Inventory Manager (Rooms 1, 2, 3 randomized fuse spawns & flashlight drop/pickup)
     this.fuseManager = new FuseManager(this.scene, this.camera, this.audioManager);
 
@@ -292,6 +300,8 @@ class NuclearOpacityGame {
     document.getElementById('btn-goto-sector5')?.addEventListener('click', () => this.warpToSector5());
     document.getElementById('btn-goto-room2')?.addEventListener('click', () => this.warpToRoom2());
     document.getElementById('btn-goto-dog')?.addEventListener('click', () => this.warpToDog());
+    document.getElementById('btn-goto-cage')?.addEventListener('click', () => this.warpToMonsterCage());
+    document.getElementById('btn-release-monster')?.addEventListener('click', () => this.releaseMonster());
     document.getElementById('btn-restart')?.addEventListener('click', () => this.restartGame());
     document.getElementById('btn-mobile-touch')?.addEventListener('click', () => this.toggleMobileControls());
     document.getElementById('btn-fullscreen')?.addEventListener('click', (e) => {
@@ -340,8 +350,100 @@ class NuclearOpacityGame {
         case 'KeyM':
           this.toggleMobileControls();
           break;
+        case 'KeyK':
+          this.releaseMonster();
+          break;
+        case 'KeyJ':
+          this.warpToMonsterCage();
+          break;
+        case 'KeyR':
+          if (this.deathScreen && this.deathScreen.classList.contains('active')) this.restartGame();
+          break;
       }
     });
+  }
+
+  // ---------------------------------------------------------------- MONSTER (cage + AI)
+  _isPlayerIndoors() {
+    return this.isInsideSector5 || this.isInsideReactor || this.isInsideSector3 || this.isInsideRoom4 || this.isInsideRoom2;
+  }
+
+  /** Target list the monster hunts. Single-player today: one entry. Add remote players here later. */
+  _getMonsterTargets() {
+    const pc = this.playerController;
+    const t = this._monsterTarget;
+    t.position = pc.position;
+    t.isCrouched = pc.isCrouched;
+    t.isOutdoors = !this._isPlayerIndoors();
+    t.isDead = !!(this.deathScreen && this.deathScreen.classList.contains('active'));
+    return this._monsterTargets;
+  }
+
+  _initMonster() {
+    if (!this.mapLoader || !this.playerController) return;
+    const spawn = this.mapLoader.playerSpawn;
+    // Open concrete ~14 m north-east of the spawn, door facing the spawn so the player sees it at the start.
+    const cx = 47; const cz = 57;
+    const groundY = this.mapLoader._sampleGroundHeight(cx, cz, spawn.y).y;
+    const yaw = yawToFace({ x: cx, z: cz }, { x: spawn.x, z: spawn.z });
+
+    this.monsterCage = new MonsterCage(this.scene, { x: cx, z: cz, groundY, yaw });
+    this.monsterCage.attachColliders(this.mapLoader.colliders);
+
+    this._monsterTarget = { id: 'player', position: this.playerController.position, isCrouched: false, isOutdoors: true, isDead: false, controller: this.playerController };
+    this._monsterTargets = [this._monsterTarget];
+
+    this.monster = new Monster({
+      scene: this.scene,
+      cage: this.monsterCage,
+      mapLoader: this.mapLoader,
+      audioManager: this.audioManager,
+      camera: this.camera,
+      getTargets: () => this._getMonsterTargets(),
+    });
+    this.monster.onJumpscareStart = () => {
+      document.getElementById('jumpscare-overlay')?.classList.add('active');
+    };
+    this.monster.onCaught = () => {
+      document.getElementById('jumpscare-overlay')?.classList.remove('active');
+      document.exitPointerLock?.();
+      this.deathScreen?.classList.add('active');
+    };
+
+    const esm = this.mapLoader.exteriorSectionManager;
+    if (esm) {
+      const c = this.monsterCage.layout.center;
+      esm.registerDynamicObject('monsterCage', this.monsterCage.group, {
+        fixedBox: new THREE.Box3(
+          new THREE.Vector3(c.x - 5.5, c.y - 0.5, c.z - 5.5),
+          new THREE.Vector3(c.x + 5.5, c.y + 5.5, c.z + 5.5)
+        ),
+      });
+      esm.registerDynamicObject('monster', this.monster.root, {
+        isDynamicPosition: true,
+        fixedBox: new THREE.Box3(new THREE.Vector3(-4.5, -1, -4.5), new THREE.Vector3(4.5, 6, 4.5)),
+      });
+    }
+  }
+
+  /** Debug: free the monster right now. */
+  releaseMonster() {
+    this.monster?.forceRelease();
+  }
+
+  /** Debug: stand ~14 m from the cage looking at it (same spot as the start view). */
+  warpToMonsterCage() {
+    if (!this.playerController || !this.monsterCage) return;
+    this.isInsideSector5 = false; this.isInsideReactor = false; this.isInsideSector3 = false;
+    this.isInsideRoom4 = false; this.isInsideRoom2 = false;
+    this.playerController.isInsideSector5 = false; this.playerController.isInsideReactor = false;
+    this.playerController.isInsideSector3 = false; this.playerController.isInsideRoom4 = false;
+    this.playerController.isInsideRoom2 = false;
+    this._syncRoomAtmosphere();
+    const L = this.monsterCage.layout;
+    const stand = L.doorPos.clone().addScaledVector(L.forward, 12);
+    this.playerController.teleport(new THREE.Vector3(stand.x, L.center.y + 0.1, stand.z));
+    this.playerController.lookAt(new THREE.Vector3(L.center.x, L.center.y + 1.2, L.center.z));
   }
 
   toggleMobileControls() {
@@ -933,6 +1035,7 @@ class NuclearOpacityGame {
 
     this.playerController.resetToSpawn();
     this.playerController.unfreeze();
+    if (this.monster) this.monster.reset();
     this.flashlight.battery = 100;
     this.flashlight.isOn = true;
 
@@ -1984,6 +2087,11 @@ class NuclearOpacityGame {
         );
       }
       this._syncFlashlightWorldBeam();
+
+      // 4.4. Caged monster: cage lamp/door + hunting AI (hidden by section manager while player is indoors)
+      if (this.monster) {
+        this.monster.update(delta, time);
+      }
 
       // 4.5. Update Dog Companion (AnimationMixer, Nameplate Billboard & Sector Visibility)
       if (this.dogCompanion) {

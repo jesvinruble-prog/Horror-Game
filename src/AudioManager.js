@@ -879,5 +879,139 @@ export class AudioManager {
       }
     }
   }
-}
 
+  // ------------------------------------------------------------------ MONSTER SOUNDS
+  /** Distance attenuation helper: 1 at <=1.5m, ~0 at far. */
+  _monsterVol(distance, maxDist = 60) {
+    if (distance === undefined || distance === null) return 1;
+    return Math.max(0, 1 - Math.max(0, distance - 1.5) / maxDist) ** 2;
+  }
+
+  /** Heavy steel clang (cage door latch / bars slammed). */
+  playCageClang(volume = 1) {
+    if (!this.ctx || !this.isUnlocked || volume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const freqs = [172, 311, 527, 861, 1430];
+    freqs.forEach((f, i) => {
+      const osc = this.ctx.createOscillator();
+      osc.type = i % 2 ? 'square' : 'triangle';
+      osc.frequency.setValueAtTime(f * (1 + Math.random() * 0.02), now);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.22 * volume / (1 + i * 0.7), now);
+      g.gain.exponentialRampToValueAtTime(0.0008, now + 0.9 + 0.2 * (4 - i) * 0.3);
+      osc.connect(g); g.connect(this.masterGain);
+      osc.start(now); osc.stop(now + 1.4);
+    });
+    const nb = this._createWhiteNoiseBuffer(0.12);
+    if (nb) {
+      const src = this.ctx.createBufferSource(); src.buffer = nb;
+      const hp = this.ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2400;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.7 * volume, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+      src.connect(hp); hp.connect(g); g.connect(this.masterGain); src.start(now);
+    }
+    const sub = this.ctx.createOscillator(); sub.type = 'sine';
+    sub.frequency.setValueAtTime(70, now); sub.frequency.exponentialRampToValueAtTime(30, now + 0.35);
+    const sg = this.ctx.createGain();
+    sg.gain.setValueAtTime(0.6 * volume, now); sg.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+    sub.connect(sg); sg.connect(this.masterGain); sub.start(now); sub.stop(now + 0.4);
+  }
+
+  /** Short rattling of bars (several fast metallic ticks). */
+  playCageRattle(volume = 1) {
+    if (!this.ctx || !this.isUnlocked || volume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const hits = 5 + Math.floor(Math.random() * 4);
+    for (let i = 0; i < hits; i++) {
+      const t = now + i * (0.045 + Math.random() * 0.05);
+      const osc = this.ctx.createOscillator(); osc.type = 'square';
+      osc.frequency.setValueAtTime(380 + Math.random() * 900, t);
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1500 + Math.random() * 1800; bp.Q.value = 6;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.12 * volume, t); g.gain.exponentialRampToValueAtTime(0.0008, t + 0.07);
+      osc.connect(bp); bp.connect(g); g.connect(this.masterGain); osc.start(t); osc.stop(t + 0.08);
+    }
+  }
+
+  /** Low guttural growl. intensity 0..1 raises volume and roughness. */
+  playMonsterGrowl(volume = 1, intensity = 0.5) {
+    if (!this.ctx || !this.isUnlocked || volume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.1 + intensity * 0.9;
+    const osc = this.ctx.createOscillator(); osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(58 + intensity * 20, now);
+    osc.frequency.linearRampToValueAtTime(46, now + dur);
+    const lfo = this.ctx.createOscillator(); lfo.frequency.value = 22 + intensity * 14;
+    const lfoG = this.ctx.createGain(); lfoG.gain.value = 18 + intensity * 30;
+    lfo.connect(lfoG); lfoG.connect(osc.frequency);
+    const form = this.ctx.createBiquadFilter(); form.type = 'bandpass';
+    form.frequency.setValueAtTime(260, now); form.frequency.linearRampToValueAtTime(140, now + dur); form.Q.value = 3.2;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.5 * volume, now + 0.25);
+    g.gain.linearRampToValueAtTime(0.35 * volume, now + dur * 0.7); g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(form); form.connect(g); g.connect(this.masterGain);
+    osc.start(now); lfo.start(now); osc.stop(now + dur + 0.05); lfo.stop(now + dur + 0.05);
+    const nb = this._createWhiteNoiseBuffer(dur);
+    if (nb) {
+      const src = this.ctx.createBufferSource(); src.buffer = nb;
+      const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
+      const ng = this.ctx.createGain(); ng.gain.setValueAtTime(0.0, now);
+      ng.gain.linearRampToValueAtTime(0.28 * volume * (0.4 + intensity), now + 0.3); ng.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(lp); lp.connect(ng); ng.connect(this.masterGain); src.start(now);
+    }
+  }
+
+  /** Aggro roar: rising shriek over a growl, used when the monster starts hunting. */
+  playMonsterRoar(volume = 1) {
+    if (!this.ctx || !this.isUnlocked || volume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const dur = 1.9;
+    [[180, 2.0], [233, 1.7], [361, 1.4]].forEach(([f, bend], i) => {
+      const osc = this.ctx.createOscillator(); osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(f * 0.6, now);
+      osc.frequency.exponentialRampToValueAtTime(f * bend, now + 0.35);
+      osc.frequency.exponentialRampToValueAtTime(f * 0.5, now + dur);
+      const f1 = this.ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.frequency.value = 900 + i * 500; f1.Q.value = 2.2;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now); g.gain.linearRampToValueAtTime(0.26 * volume, now + 0.12);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(f1); f1.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + dur);
+    });
+    this.playMonsterGrowl(volume, 1.0);
+  }
+
+  /** One heavy footfall. weight 0..1 (walk ~0.5, run ~1). */
+  playMonsterStep(volume = 1, weight = 0.6) {
+    if (!this.ctx || !this.isUnlocked || volume <= 0.01) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(95 + Math.random() * 20, now);
+    osc.frequency.exponentialRampToValueAtTime(34, now + 0.16);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.75 * volume * weight, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
+    osc.connect(g); g.connect(this.masterGain); osc.start(now); osc.stop(now + 0.22);
+    const nb = this._createWhiteNoiseBuffer(0.09);
+    if (nb) {
+      const src = this.ctx.createBufferSource(); src.buffer = nb;
+      const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+      const ng = this.ctx.createGain();
+      ng.gain.setValueAtTime(0.35 * volume * weight, now); ng.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      src.connect(lp); lp.connect(ng); ng.connect(this.masterGain); src.start(now);
+    }
+  }
+
+  /** Lub-dub heartbeat. strength 0..1. */
+  playHeartbeat(strength = 0.5) {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+    [0, 0.17].forEach((off, i) => {
+      const osc = this.ctx.createOscillator(); osc.type = 'sine';
+      osc.frequency.setValueAtTime(i ? 52 : 62, now + off);
+      osc.frequency.exponentialRampToValueAtTime(28, now + off + 0.14);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, now + off); g.gain.linearRampToValueAtTime((i ? 0.5 : 0.7) * strength, now + off + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0005, now + off + 0.18);
+      osc.connect(g); g.connect(this.masterGain); osc.start(now + off); osc.stop(now + off + 0.2);
+    });
+  }
+}
