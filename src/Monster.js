@@ -31,6 +31,7 @@ export const MONSTER_CONFIG = {
   searchSpeed: 2.0,
   prowlSpeed: 1.5,
   radius: 0.9,
+  locked: true,              // true = monster stays in the cage forever (inspection mode); set false to enable the chase
   triggerRadius: 10,         // player this close to the cage frees the monster
   catchDistance: 4.0,        // lunges when this close with a clear line
   jumpscareDistance: 3.65,   // monster origin this far from the camera at lunge start (clip ends with the face ~0.75 m away)
@@ -366,6 +367,7 @@ export class Monster {
 
   /** Back to the locked cage, door shut, idle. */
   reset() {
+    this._previewing = null;
     this.turning = null;
     this._catch = null;
     this.target = null;
@@ -379,7 +381,20 @@ export class Monster {
   }
 
   /** Debug / scripted trigger. */
-  forceRelease() { if (this.state === MS.CAGED) this._beginRelease(); }
+  forceRelease() { if (this.state === MS.CAGED && !this.cfg.locked) this._beginRelease(); }
+
+  /** Inspection mode: cycle through every animation inside the cage (loops). Returns the clip name. */
+  previewNext() {
+    if (this.state !== MS.CAGED || !this.mixer) return null;
+    const names = Object.keys(this.actions);
+    this._previewIdx = ((this._previewIdx ?? -1) + 1) % names.length;
+    const name = names[this._previewIdx];
+    this._hardPlay(name, 1);
+    this.actions[name].setLoop(THREE.LoopRepeat, Infinity);
+    this.actions[name].clampWhenFinished = false;
+    this._previewing = name;
+    return name;
+  }
 
   get position() { return this.root.position; }
   get yaw() { return this.root.rotation.y; }
@@ -480,6 +495,11 @@ export class Monster {
   }
 
   _updateCaged(dt) {
+    if (this.cfg.locked) {            // inspection mode: calm, silent, never released
+      this.cage.update(dt, this.time, 0);
+      if (!this._previewing) this._setLoco('Idle', 1);
+      return;
+    }
     const near = this._nearestTargetInfo();
     const d = near ? near.distance : 999;
     const agitation = THREE.MathUtils.clamp(1 - (d - this.cfg.triggerRadius) / 26, 0, 1);

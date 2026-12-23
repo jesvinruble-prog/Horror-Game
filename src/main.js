@@ -353,6 +353,9 @@ class NuclearOpacityGame {
         case 'KeyK':
           this.releaseMonster();
           break;
+        case 'KeyN':
+          if (this.monster) console.log('Monster preview clip:', this.monster.previewNext());
+          break;
         case 'KeyJ':
           this.warpToMonsterCage();
           break;
