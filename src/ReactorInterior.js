@@ -14,6 +14,7 @@
  */
 
 import * as THREE from 'three';
+import { INTERIOR_LIGHT } from './LightingConfig.js';
 
 export const REACTOR_VALVE_HOLD_SECONDS = 5.0;
 
@@ -121,11 +122,11 @@ export class ReactorInterior {
     this._buildSteamEmitters();
 
     // Dim survival-horror lighting inside the twin containment domes so flashlight beam dominates
-    const reactorAmbient = new THREE.AmbientLight(0x18222e, 0.035);
+    const reactorAmbient = new THREE.AmbientLight(INTERIOR_LIGHT.roomAmbientColor, INTERIOR_LIGHT.roomAmbient * INTERIOR_LIGHT.rooms.reactor.ambient);
     reactorAmbient.name = 'ReactorComplexAmbientLight';
     this.group.add(reactorAmbient);
 
-    const reactorDir = new THREE.DirectionalLight(0x8ea4bd, 0.06);
+    const reactorDir = new THREE.DirectionalLight(INTERIOR_LIGHT.roomDirColor, INTERIOR_LIGHT.roomDir * INTERIOR_LIGHT.rooms.reactor.ambient);
     reactorDir.position.set(4.0, this.domeHeight - 2, 0);
     reactorDir.target.position.set(0, 2.0, 0);
     this.group.add(reactorDir);
@@ -927,7 +928,7 @@ export class ReactorInterior {
     bulb.position.set(0, -0.1, 0);
     lampGroup.add(bulb);
 
-    const light = new THREE.PointLight(0xffcf99, 0.32, 13.0, 2.0);
+    const light = new THREE.PointLight(0xffcf99, 0.32 * INTERIOR_LIGHT.lampBoost, 13.0, 2.0);
     light.position.set(0, -0.4, 0);
     lampGroup.add(light);
 

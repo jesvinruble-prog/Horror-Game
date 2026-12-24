@@ -37,6 +37,7 @@
  */
 
 import * as THREE from 'three';
+import { INTERIOR_LIGHT } from './LightingConfig.js';
 
 export const TURBINE_FLOOD_ZONE = {
   minX: 706.9,
@@ -3210,19 +3211,19 @@ export class TurbineInterior {
     const H = this.height;
 
     // Dark industrial horror lighting so shadowed aisles require the player's flashlight
-    const hallAmbient = new THREE.AmbientLight(0x16202c, 0.03);
+    const hallAmbient = new THREE.AmbientLight(INTERIOR_LIGHT.roomAmbientColor, INTERIOR_LIGHT.roomAmbient);
     hallAmbient.name = 'TurbineHallAmbientLight';
     this.group.add(hallAmbient);
 
-    const hallHemi = new THREE.HemisphereLight(0x1d2b3a, 0x090c10, 0.04);
+    const hallHemi = new THREE.HemisphereLight(INTERIOR_LIGHT.roomHemiSky, INTERIOR_LIGHT.roomHemiGround, INTERIOR_LIGHT.roomHemi);
     this.group.add(hallHemi);
 
-    const topDirLight = new THREE.DirectionalLight(0x9cb4cc, 0.05);
+    const topDirLight = new THREE.DirectionalLight(INTERIOR_LIGHT.roomDirColor, INTERIOR_LIGHT.roomDir);
     topDirLight.position.set(6, 28, -8);
     this.group.add(topDirLight);
 
     // Dim entry threshold emergency bulb
-    const entryLight = new THREE.PointLight(0xffcf8c, 0.45, 7.5, 2.0);
+    const entryLight = new THREE.PointLight(0xffcf8c, 0.45 * INTERIOR_LIGHT.lampBoost, 7.5, 2.0);
     entryLight.position.set(0, 3.4, -19.5);
     this.group.add(entryLight);
 
@@ -3244,7 +3245,7 @@ export class TurbineInterior {
         bulb.position.set(x, H - 1.4, z);
         this.group.add(bulb);
 
-        const light = new THREE.PointLight(0xffcf99, 0.24, 13.0, 2.0);
+        const light = new THREE.PointLight(0xffcf99, 0.24 * INTERIOR_LIGHT.lampBoost, 13.0, 2.0);
         light.position.set(x, H - 2.0, z);
         this.group.add(light);
       }

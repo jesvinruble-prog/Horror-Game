@@ -8,6 +8,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { styleElectronicFuseModel } from './FuseManager.js';
+import { INTERIOR_LIGHT } from './LightingConfig.js';
 
 export const SECTOR5_SCRUBBER_MAX_SECONDS = 90.0;
 
@@ -818,7 +819,7 @@ export class Sector5Interior {
       tube.position.y = -0.06;
       fixture.add(tube);
 
-      const pLight = new THREE.PointLight(0xddeeff, 0.20, 9.5, 2.0);
+      const pLight = new THREE.PointLight(0xddeeff, 0.20 * INTERIOR_LIGHT.lampBoost, 9.5, 2.0);
       pLight.position.set(0, -0.25, 0);
       pLight.castShadow = true;
       fixture.add(pLight);

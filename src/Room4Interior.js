@@ -18,6 +18,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { INTERIOR_LIGHT } from './LightingConfig.js';
 
 export const ROOM4_CONFIG = {
   origin: { x: 850.0, y: 30.0, z: 400.0 },
@@ -2124,14 +2125,14 @@ export class Room4Interior {
 
   _buildLightingAndAtmosphere() {
     // 1. Oppressive horror ambient & faint high-bay rim fill
-    const ambient = new THREE.AmbientLight(0x131d29, 0.03);
+    const ambient = new THREE.AmbientLight(INTERIOR_LIGHT.roomAmbientColor, INTERIOR_LIGHT.roomAmbient);
     ambient.name = 'Room4AmbientLight';
     this.group.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0x1a2636, 0x06090d, 0.04);
+    const hemi = new THREE.HemisphereLight(INTERIOR_LIGHT.roomHemiSky, INTERIOR_LIGHT.roomHemiGround, INTERIOR_LIGHT.roomHemi);
     this.group.add(hemi);
 
-    const dirLight = new THREE.DirectionalLight(0x9fb6cf, 0.05);
+    const dirLight = new THREE.DirectionalLight(INTERIOR_LIGHT.roomDirColor, INTERIOR_LIGHT.roomDir);
     dirLight.position.set(8, 20, -6);
     this.group.add(dirLight);
 
@@ -2141,21 +2142,21 @@ export class Room4Interior {
     this.group.add(this.cherenkovLight);
 
     // 3. Back Raised Control Desk Task PointLight (PointLight #2 - highlights switchboard spot)
-    const deskLight = new THREE.PointLight(0xfef3c7, 0.65, 9.0, 2.0);
+    const deskLight = new THREE.PointLight(0xfef3c7, 0.65 * INTERIOR_LIGHT.lampBoost, 9.0, 2.0);
     deskLight.position.set(0, 4.0, ROOM4_CONFIG.deskPlatform.centerZ - 0.8);
     this.group.add(deskLight);
 
     // 4. Entrance Oversized Airlock PointLight (PointLight #3)
-    const entryLight = new THREE.PointLight(0xffcf8c, 0.42, 7.0, 2.0);
+    const entryLight = new THREE.PointLight(0xffcf8c, 0.42 * INTERIOR_LIGHT.lampBoost, 7.0, 2.0);
     entryLight.position.set(this.doorLocalX, 3.8, -this.depth / 2 + 1.2);
     this.group.add(entryLight);
 
     // 5. West & East High-Bay Industrial Fill PointLights (PointLights #4 & #5)
-    const westLight = new THREE.PointLight(0xbae6fd, 0.22, 14.0, 2.0);
+    const westLight = new THREE.PointLight(0xbae6fd, 0.22 * INTERIOR_LIGHT.lampBoost, 14.0, 2.0);
     westLight.position.set(-10.5, 11.0, 0.5);
     this.group.add(westLight);
 
-    const eastLight = new THREE.PointLight(0xfde68a, 0.22, 14.0, 2.0);
+    const eastLight = new THREE.PointLight(0xfde68a, 0.22 * INTERIOR_LIGHT.lampBoost, 14.0, 2.0);
     eastLight.position.set(10.5, 11.0, 0.5);
     this.group.add(eastLight);
 

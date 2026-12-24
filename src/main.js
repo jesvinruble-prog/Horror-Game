@@ -19,6 +19,7 @@ import { computeRoom4RadiationIntensity } from './Room4Interior.js';
 import { FuseManager, findFuseWarpStandPosition } from './FuseManager.js';
 import { PlayerCharacterModel } from './PlayerCharacterModel.js';
 import { isPointInTurbineLiveWireTrap } from './TurbineInterior.js';
+import { INTERIOR_LIGHT } from './LightingConfig.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -957,18 +958,32 @@ class NuclearOpacityGame {
       this.isInsideRoom2;
 
     if (isInsideAny) {
+      const IL = INTERIOR_LIGHT;
+      const roomKey = this.isInsideSector5 ? 'sector5' : this.isInsideReactor ? 'reactor' : this.isInsideSector3 ? 'turbine'
+        : this.isInsideRoom4 ? 'room4' : this.isInsideRoom2 ? 'room2' : null;
+      const prof = (roomKey && IL.rooms[roomKey]) || { exposure: IL.exposure, env: IL.envIntensity, ambient: 1.0 };
+      this.renderer.toneMappingExposure = this.isBlackout ? 0.96 : prof.exposure;
+      if ('environmentIntensity' in this.scene) this.scene.environmentIntensity = this.isBlackout ? 0.05 : prof.env;
       if (this.moonLight) this.moonLight.intensity = 0.0;
-      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.004 : 0.015;
-      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.006 : 0.020;
+      if (this.ambientLight) { this.ambientLight.color.setHex(IL.globalAmbientColor); this.ambientLight.intensity = this.isBlackout ? 0.004 : IL.globalAmbient * prof.ambient; }
+      if (this.hemiLight) {
+        this.hemiLight.color.setHex(IL.globalHemiSky); this.hemiLight.groundColor.setHex(IL.globalHemiGround);
+        this.hemiLight.intensity = this.isBlackout ? 0.006 : IL.globalHemi * prof.ambient;
+      }
       if (this.scene?.fog) {
-        this.scene.fog.density = this.isInsideRoom2 ? 0.052 : (this.isBlackout ? 0.055 : 0.036);
-        this.scene.fog.color.setHex(0x030508);
-        if (this.scene.background?.setHex) this.scene.background.setHex(0x030508);
+        this.scene.fog.density = this.isBlackout ? 0.055 : (this.isInsideRoom2 ? IL.fogDensityFlooded : IL.fogDensity);
+        this.scene.fog.color.setHex(IL.fogColor);
+        if (this.scene.background?.setHex) this.scene.background.setHex(IL.fogColor);
       }
     } else {
+      this.renderer.toneMappingExposure = 0.96;
+      if ('environmentIntensity' in this.scene) this.scene.environmentIntensity = 0.05;
       if (this.moonLight) this.moonLight.intensity = this.isBlackout ? 0.012 : 0.6;
-      if (this.ambientLight) this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.16;
-      if (this.hemiLight) this.hemiLight.intensity = this.isBlackout ? 0.008 : 0.24;
+      if (this.ambientLight) { this.ambientLight.color.setHex(0x1a2740); this.ambientLight.intensity = this.isBlackout ? 0.005 : 0.16; }
+      if (this.hemiLight) {
+        this.hemiLight.color.setHex(0x2a3d5c); this.hemiLight.groundColor.setHex(0x0a0f14);
+        this.hemiLight.intensity = this.isBlackout ? 0.008 : 0.24;
+      }
       if (this.scene?.fog) {
         this.scene.fog.density = this.isBlackout ? 0.055 : 0.0135;
         this.scene.fog.color.setHex(this.isBlackout ? 0x030508 : 0x0a1220);

@@ -19,6 +19,7 @@
  */
 
 import * as THREE from 'three';
+import { INTERIOR_LIGHT } from './LightingConfig.js';
 
 export const ROOM2_CONFIG = {
   origin: { x: 1000.0, y: 30.0, z: 400.0 },
@@ -1582,11 +1583,11 @@ export class Room2Interior {
 
   _buildMoodyLightingAndDrips() {
     // 1. Keep ambient & hemi very low so corners plunge into dark damp shadow!
-    const ambient = new THREE.AmbientLight(0x132024, 0.04);
+    const ambient = new THREE.AmbientLight(INTERIOR_LIGHT.roomAmbientColor, INTERIOR_LIGHT.roomAmbient * 1.1);
     ambient.name = 'Room2DarkAmbientLight';
     this.group.add(ambient);
 
-    const hemi = new THREE.HemisphereLight(0x1b2c30, 0x050809, 0.06);
+    const hemi = new THREE.HemisphereLight(INTERIOR_LIGHT.roomHemiSky, INTERIOR_LIGHT.roomHemiGround, INTERIOR_LIGHT.roomHemi * 1.1);
     this.group.add(hemi);
 
     // 2. Main Flickering Overhead Work Lamp suspended over West-Center pump/trench (PointLight #2 of 3)
@@ -1604,7 +1605,7 @@ export class Room2Interior {
     bulb.position.y = -0.10;
     lampRig.add(bulb);
 
-    this.flickerLamp = new THREE.PointLight(0xa5f3fc, 1.85, 16.5, 1.5);
+    this.flickerLamp = new THREE.PointLight(0xa5f3fc, 1.85 * INTERIOR_LIGHT.lampBoost, 16.5, 1.5);
     this.flickerLamp.position.set(0, -0.25, 0);
     lampRig.add(this.flickerLamp);
     this.group.add(lampRig);
@@ -1614,7 +1615,7 @@ export class Room2Interior {
     sodiumFixture.position.set(8.8, 4.4, 2.8);
     this.group.add(sodiumFixture);
 
-    const dimSodium = new THREE.PointLight(0xd97706, 1.25, 14.5, 1.6);
+    const dimSodium = new THREE.PointLight(0xd97706, 1.25 * INTERIOR_LIGHT.lampBoost, 14.5, 1.6);
     dimSodium.position.set(8.8, 4.1, 2.8);
     this.group.add(dimSodium);
 
@@ -1697,7 +1698,7 @@ export class Room2Interior {
     // 1. Eerie ballast flicker on main overhead work lamp
     const intensity = computeRoom2FlickerIntensity(time);
     if (this.flickerLamp) {
-      this.flickerLamp.intensity = intensity;
+      this.flickerLamp.intensity = intensity * INTERIOR_LIGHT.lampBoost;
     }
     if (this.flickerBulbMat) {
       const b = Math.min(1, intensity / 2.0);
