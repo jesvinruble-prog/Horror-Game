@@ -32,6 +32,8 @@ export const MONSTER_CONFIG = {
   prowlSpeed: 1.5,
   radius: 0.9,
   locked: true,              // true = monster stays in the cage forever (inspection mode); set false to enable the chase
+  eye: { x: 0.0, y: 0.0, z: 0.0, spread: 0.085, radius: 0.012, glowSize: 0.17,
+         lightIntensity: 3.2, lightDistance: 8, fillIntensity: 1.4 },   // glowing red eyes (head-bone space)
   triggerRadius: 10,         // player this close to the cage frees the monster
   catchDistance: 4.0,        // lunges when this close with a clear line
   jumpscareDistance: 3.65,   // monster origin this far from the camera at lunge start (clip ends with the face ~0.75 m away)
@@ -214,6 +216,7 @@ export class Monster {
     });
     this.model = model;
     this.root.add(model);
+    this._buildEyes(model);
     this.mixer = new THREE.AnimationMixer(model);
     for (const clip of gltf.animations) {
       const a = this.mixer.clipAction(clip);
@@ -225,6 +228,71 @@ export class Monster {
     this.mixer.addEventListener('finished', (e) => this._onClipFinished(e));
     this.isLoaded = true;
     this._hardPlay('Idle');
+  }
+
+  /**
+   * Glowing red eyes + a red light on the skull + a faint fill light so the player can actually read the creature.
+   * Positions are in the head bone's local space (measured from the skinned skull vertices: the skull runs along +X (snout tip at x=0.5),
+   * local Y is left/right; eye sockets were located by raycasting the posed skull: x~0.08, y~+-0.05).
+   */
+  _buildEyes(model) {
+    const head = model.getObjectByName('Bone_032');
+    if (!head) return;
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const cx = c.getContext('2d');
+    const gr = cx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,120,90,1)'); gr.addColorStop(0.12, 'rgba(255,30,15,0.85)');
+    gr.addColorStop(0.5, 'rgba(255,0,0,0.25)'); gr.addColorStop(1, 'rgba(255,0,0,0)');
+    cx.fillStyle = gr; cx.fillRect(0, 0, 64, 64);
+    const glowTex = new THREE.CanvasTexture(c);
+    const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff3a22, toneMapped: false });
+    this.eyes = { sprites: [], meshes: [], mats: [] };
+    const e = this.cfg.eye;
+    for (const side of [-1, 1]) {
+      const pos = new THREE.Vector3(e.x, e.y + side * e.spread, e.z);
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(e.radius, 10, 8), eyeMat);
+      mesh.position.copy(pos);
+      const sm = new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a14, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false });
+      const sp = new THREE.Sprite(sm);
+      sp.position.copy(pos); sp.scale.setScalar(e.glowSize);
+      head.add(mesh, sp);
+      this.eyes.sprites.push(sp); this.eyes.meshes.push(mesh); this.eyes.mats.push(sm);
+    }
+    this.eyes.eyeMat = eyeMat;
+    this.eyeLight = new THREE.PointLight(0xff1608, 0, e.lightDistance, 1.6);
+    this.eyeLight.position.set(e.x + 0.12, e.y, e.z + 0.05);
+    head.add(this.eyeLight);
+    // faint cold fill from above/front so details (skull, antlers, hands) stay readable while it is caged
+    this.fillLight = new THREE.PointLight(0xb7a8ff, 0, 9, 1.8);
+    this.fillLight.position.set(0, 3.6, -1.4);
+    this.root.add(this.fillLight);
+    this._eyeLevel = 0.5;
+  }
+
+  _updateEyes(dt) {
+    if (!this.eyes) return;
+    const e = this.cfg.eye;
+    let target = 0.5;
+    switch (this.state) {
+      case MS.CAGED: target = 0.55; break;
+      case MS.RELEASING: target = 0.9; break;
+      case MS.HUNT: target = 1.0; break;
+      case MS.SEARCH: case MS.PROWL: target = 0.7; break;
+      case MS.CATCH: target = 1.5; break;
+    }
+    this._eyeLevel = THREE.MathUtils.damp(this._eyeLevel, target, 6, dt);
+    const t = this.time;
+    // slow breathing pulse + rare fast flicker/blink (hunting: pulses with an angry heartbeat rhythm)
+    const rate = this.state === MS.HUNT || this.state === MS.CATCH ? 7.0 : 1.6;
+    let k = 0.85 + 0.15 * Math.sin(t * rate);
+    const blink = Math.sin(t * 0.9 + 1.3) * Math.sin(t * 2.31);
+    if (blink > 0.93) k *= 0.15;                       // brief blink-out
+    const lvl = this._eyeLevel * k;
+    this.eyeLight.intensity = e.lightIntensity * lvl;
+    this.eyes.eyeMat.color.setRGB(1.0, 0.16 + 0.1 * lvl, 0.08).multiplyScalar(0.6 + 1.1 * lvl);
+    for (const m of this.eyes.mats) m.opacity = Math.min(1, 0.35 + 0.65 * lvl);
+    for (const sp of this.eyes.sprites) sp.scale.setScalar(e.glowSize * (0.8 + 0.5 * lvl));
+    this.fillLight.intensity = this.state === MS.CAGED ? e.fillIntensity : 0;
   }
 
   /** Procedural stand-in so the AI still works (and is visible) if the GLB is missing. */
@@ -486,6 +554,7 @@ export class Monster {
     if (this.state === MS.CAGED || this.state === MS.RELEASING) this._snapToGround(dt);
     this._footsteps();
     this._ambient(dt);
+    this._updateEyes(dt);
     this.root.updateMatrixWorld(true);
   }
 
