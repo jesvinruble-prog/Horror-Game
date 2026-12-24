@@ -38,6 +38,7 @@
 
 import * as THREE from 'three';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
+import { lightFlicker } from './LightFlicker.js';
 
 export const TURBINE_FLOOD_ZONE = {
   minX: 706.9,
@@ -3224,6 +3225,7 @@ export class TurbineInterior {
 
     // Dim entry threshold emergency bulb
     const entryLight = new THREE.PointLight(0xffcf8c, 0.45 * INTERIOR_LIGHT.lampBoost, 7.5, 2.0);
+    lightFlicker.register(entryLight);
     entryLight.position.set(0, 3.4, -19.5);
     this.group.add(entryLight);
 
@@ -3248,6 +3250,7 @@ export class TurbineInterior {
         const light = new THREE.PointLight(0xffcf99, 0.24 * INTERIOR_LIGHT.lampBoost, 13.0, 2.0);
         light.position.set(x, H - 2.0, z);
         this.group.add(light);
+        lightFlicker.register(light);
       }
     }
 

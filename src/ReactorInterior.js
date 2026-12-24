@@ -15,6 +15,7 @@
 
 import * as THREE from 'three';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
+import { lightFlicker } from './LightFlicker.js';
 
 export const REACTOR_VALVE_HOLD_SECONDS = 5.0;
 
@@ -632,6 +633,7 @@ export class ReactorInterior {
 
       const hallLight = new THREE.PointLight(0xfef08a, 0.9, 7.5);
       hallLight.position.set(0, hallHeight - 0.6, z);
+      lightFlicker.register(hallLight);
       hallGroup.add(hallLight);
     }
 
@@ -931,6 +933,7 @@ export class ReactorInterior {
     const light = new THREE.PointLight(0xffcf99, 0.32 * INTERIOR_LIGHT.lampBoost, 13.0, 2.0);
     light.position.set(0, -0.4, 0);
     lampGroup.add(light);
+    lightFlicker.register(light);
 
     return lampGroup;
   }

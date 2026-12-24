@@ -19,6 +19,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
+import { lightFlicker } from './LightFlicker.js';
 
 export const ROOM4_CONFIG = {
   origin: { x: 850.0, y: 30.0, z: 400.0 },
@@ -2143,20 +2144,24 @@ export class Room4Interior {
 
     // 3. Back Raised Control Desk Task PointLight (PointLight #2 - highlights switchboard spot)
     const deskLight = new THREE.PointLight(0xfef3c7, 0.65 * INTERIOR_LIGHT.lampBoost, 9.0, 2.0);
+    lightFlicker.register(deskLight);
     deskLight.position.set(0, 4.0, ROOM4_CONFIG.deskPlatform.centerZ - 0.8);
     this.group.add(deskLight);
 
     // 4. Entrance Oversized Airlock PointLight (PointLight #3)
     const entryLight = new THREE.PointLight(0xffcf8c, 0.42 * INTERIOR_LIGHT.lampBoost, 7.0, 2.0);
+    lightFlicker.register(entryLight);
     entryLight.position.set(this.doorLocalX, 3.8, -this.depth / 2 + 1.2);
     this.group.add(entryLight);
 
     // 5. West & East High-Bay Industrial Fill PointLights (PointLights #4 & #5)
     const westLight = new THREE.PointLight(0xbae6fd, 0.22 * INTERIOR_LIGHT.lampBoost, 14.0, 2.0);
+    lightFlicker.register(westLight);
     westLight.position.set(-10.5, 11.0, 0.5);
     this.group.add(westLight);
 
     const eastLight = new THREE.PointLight(0xfde68a, 0.22 * INTERIOR_LIGHT.lampBoost, 14.0, 2.0);
+    lightFlicker.register(eastLight);
     eastLight.position.set(10.5, 11.0, 0.5);
     this.group.add(eastLight);
 

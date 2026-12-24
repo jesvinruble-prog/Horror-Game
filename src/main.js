@@ -20,6 +20,7 @@ import { FuseManager, findFuseWarpStandPosition } from './FuseManager.js';
 import { PlayerCharacterModel } from './PlayerCharacterModel.js';
 import { isPointInTurbineLiveWireTrap } from './TurbineInterior.js';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
+import { lightFlicker } from './LightFlicker.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -2116,6 +2117,7 @@ class NuclearOpacityGame {
       if (this.monster) {
         this.monster.update(delta, time);
       }
+      lightFlicker.update(time);
 
       // 4.5. Update Dog Companion (AnimationMixer, Nameplate Billboard & Sector Visibility)
       if (this.dogCompanion) {

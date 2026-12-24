@@ -36,3 +36,15 @@ export const INTERIOR_LIGHT = {
   fogDensityFlooded: 0.015,
   fogColor: 0x0a0f18,
 };
+
+/**
+ * Lamp flicker tuning. Every flickering lamp keeps a "perfect" base brightness (its authored intensity) and
+ * drifts smoothly around it by a random per-lamp amount, so the room never goes dark between flickers.
+ */
+export const FLICKER = {
+  amplitude: 0.09,     // +-9% around the base brightness (per lamp randomised x0.6..x1.4)
+  speed: 0.55,         // overall drift speed (cycles/sec scale); per lamp randomised x0.7..x1.3
+  dipDepth: 0.18,      // a rare, slow "weak ballast" dip of up to 18% (never a blackout)
+  dipRate: 1.0,        // multiplier on how often dips happen
+  roomLamp: { amplitude: 0.16, dipDepth: 0.30 },   // Room 2's single hanging work lamp is allowed to be moodier
+};

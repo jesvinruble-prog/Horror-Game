@@ -46,11 +46,14 @@ test('Room2 pure helpers detect water zones, monster hearing radius, and lamp fl
   assert.ok(walkSplash > crouchSplash);
   assert.ok(crouchSplash > crouchDry);
 
-  // Flicker curve stays bounded and produces periodic sputter sags
-  const steady = computeRoom2FlickerIntensity(1.0);
-  const sag = computeRoom2FlickerIntensity(4.75);
-  assert.ok(steady > 0.25 && steady <= 2.4);
-  assert.ok(sag < steady);
+  // Flicker curve is smooth (no strobing), bounded, and never drops near black
+  let prev = computeRoom2FlickerIntensity(0), lo = prev, hi = prev, maxStep = 0;
+  for (let i = 1; i <= 120 * 60; i++) {
+    const v = computeRoom2FlickerIntensity(i / 60);
+    maxStep = Math.max(maxStep, Math.abs(v - prev)); lo = Math.min(lo, v); hi = Math.max(hi, v); prev = v;
+  }
+  assert.ok(lo > 1.0 && hi < 2.3, `range ${lo}..${hi}`);
+  assert.ok(maxStep < 0.05, `max per-frame step ${maxStep}`);
 });
 
 test('Room2Interior matches real building footprint, stepped roof, door at (0.7, 6.6, -15.8), empty Fuse #3 trench spot, and anchored cables', () => {

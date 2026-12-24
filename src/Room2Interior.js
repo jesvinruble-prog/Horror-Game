@@ -19,7 +19,8 @@
  */
 
 import * as THREE from 'three';
-import { INTERIOR_LIGHT } from './LightingConfig.js';
+import { INTERIOR_LIGHT, FLICKER } from './LightingConfig.js';
+import { smoothFlicker } from './LightFlicker.js';
 
 export const ROOM2_CONFIG = {
   origin: { x: 1000.0, y: 30.0, z: 400.0 },
@@ -109,19 +110,13 @@ export function getRoom2NoiseRadius(isSprinting, isCrouched, inWater) {
 }
 
 /**
- * Deterministic eerie ballast flicker curve for Room 2's main hanging lamp.
+ * Smooth ballast flicker for Room 2's main hanging lamp: base 1.85, drifting about +-16% with a rare slow dip
+ * (no strobing, never near-black, so the room stays readable).
  * @param {number} time
  * @returns {number}
  */
 export function computeRoom2FlickerIntensity(time) {
-  const wave = Math.sin(time * 3.1) * Math.cos(time * 7.7);
-  const sputter = Math.sin(time * 23.0);
-  // Occasional brief near-blackout sag every ~5.5 seconds
-  const cycle = time % 5.5;
-  if (cycle > 4.6 && cycle < 4.92) {
-    return sputter > 0.2 ? 0.55 : 0.12;
-  }
-  return Math.max(0.25, 1.85 + wave * 0.45 + (sputter > 0.82 ? -0.9 : 0.0));
+  return 1.85 * smoothFlicker(time, 7.3, { amplitude: FLICKER.roomLamp.amplitude, speed: 0.7, dipDepth: FLICKER.roomLamp.dipDepth });
 }
 
 export class Room2Interior {
@@ -1701,7 +1696,7 @@ export class Room2Interior {
       this.flickerLamp.intensity = intensity * INTERIOR_LIGHT.lampBoost;
     }
     if (this.flickerBulbMat) {
-      const b = Math.min(1, intensity / 2.0);
+      const b = Math.min(1, intensity / 2.3);
       this.flickerBulbMat.color.setRGB(0.25 + b * 0.65, 0.32 + b * 0.65, 0.35 + b * 0.65);
     }
 

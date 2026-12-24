@@ -9,6 +9,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { styleElectronicFuseModel } from './FuseManager.js';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
+import { lightFlicker, smoothFlicker } from './LightFlicker.js';
 
 export const SECTOR5_SCRUBBER_MAX_SECONDS = 90.0;
 
@@ -827,6 +828,8 @@ export class Sector5Interior {
       if (lp.flicker) {
         this.flickerLight = pLight;
         this.flickerFixtureTube = tube;
+      } else {
+        lightFlicker.register(pLight);
       }
 
       this.group.add(fixture);
@@ -1495,11 +1498,11 @@ export class Sector5Interior {
     // 2. Realistic fluorescent tube ballast flicker on fixture 3
     if (this.flickerLight) {
       this.flickerTime += delta;
-      // Stochastically flicker every few seconds
-      const isFlickering = (Math.sin(time * 28.0) > 0.82) || (Math.sin(time * 7.5) < -0.92);
-      this.flickerLight.intensity = isFlickering ? 0.04 : 0.22;
+      // Smooth ballast drift around the lamp's perfect base brightness (no strobing, never dark)
+      const m = smoothFlicker(time, 3.7, { amplitude: 0.14, speed: 0.8, dipDepth: 0.3 });
+      this.flickerLight.intensity = 0.20 * INTERIOR_LIGHT.lampBoost * m;
       if (this.flickerFixtureTube) {
-        this.flickerFixtureTube.material.emissiveIntensity = isFlickering ? 0.15 : 0.75;
+        this.flickerFixtureTube.material.emissiveIntensity = 0.75 * m;
       }
     }
 
