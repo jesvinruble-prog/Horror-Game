@@ -58,6 +58,7 @@ export class PlayerController {
     // State flags
     this.isLocked = false;
     this.isFrozen = false;
+    this.hideLock = null;     // set while hiding in a cupboard: frozen body, limited head turning, E still works
     this.isCrouched = false;
     this.isMoving = false;
     this.isFreeCam = false;
@@ -112,7 +113,7 @@ export class PlayerController {
   }
 
   _onKeyDown(e) {
-    if (this.isFrozen) return;
+    if (this.isFrozen && !(this.hideLock && e.code === 'KeyE')) return;
 
     switch (e.code) {
       case 'KeyW':
@@ -182,7 +183,7 @@ export class PlayerController {
   }
 
   _onMouseMove(e) {
-    if (!this.isLocked || this.isFrozen) return;
+    if (!this.isLocked || (this.isFrozen && !this.hideLock)) return;
 
     const movementX = e.movementX || 0;
     const movementY = e.movementY || 0;
@@ -198,6 +199,13 @@ export class PlayerController {
     // Clamp vertical look between -85° and +85°
     const maxPitch = Math.PI / 2 - 0.05;
     this.pitch = Math.max(-maxPitch, Math.min(maxPitch, this.pitch));
+    if (this.hideLock) {
+      const h = this.hideLock;
+      let dy = this.yaw - h.yaw;
+      dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+      this.yaw = h.yaw + Math.max(-h.yawRange, Math.min(h.yawRange, dy));
+      this.pitch = Math.max(h.pitchMin, Math.min(h.pitchMax, this.pitch));
+    }
 
     this._updateCameraRotation();
   }

@@ -22,6 +22,7 @@ import { isPointInTurbineLiveWireTrap } from './TurbineInterior.js';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
 import { lightFlicker } from './LightFlicker.js';
 import { AtmosphereFX } from './AtmosphereFX.js';
+import { CupboardManager } from './Cupboard.js';
 import { STAGE, STAGE_INFO, computeStage, canDo, lockedReason } from './ObjectiveFlow.js';
 
 class NuclearOpacityGame {
@@ -248,6 +249,7 @@ class NuclearOpacityGame {
 
     // 6.5. Caged monster near the spawn (cage + animated model + hunting AI)
     this._initMonster();
+    this._initCupboards();
 
     // 7. Electronic Fuse & Inventory Manager (Rooms 1, 2, 3 randomized fuse spawns & flashlight drop/pickup)
     this.fuseManager = new FuseManager(this.scene, this.camera, this.audioManager);
@@ -388,6 +390,37 @@ class NuclearOpacityGame {
     t.isOutdoors = !this._isPlayerIndoors();
     t.isDead = !!(this.deathScreen && this.deathScreen.classList.contains('active'));
     return this._monsterTargets;
+  }
+
+  // ---------------------------------------------------------------- HIDING CUPBOARDS
+  _initCupboards() {
+    if (!this.mapLoader || !this.playerController) return;
+    this.cupboards = new CupboardManager({
+      mapLoader: this.mapLoader,
+      playerController: this.playerController,
+      audioManager: this.audioManager,
+      onHideStart: () => {
+        this._hiding = true;
+        this._flashlightWasOn = Boolean(this.flashlight?.isOn);
+        this.flashlight?.turnOff?.();
+        const m = this.playerCharacterModel;
+        if (m) {
+          if (m.characterModel) m.characterModel.visible = false;
+          if (m.characterHeldFlashlight) m.characterHeldFlashlight.visible = false;
+          if (m.characterHeldFuse) m.characterHeldFuse.visible = false;
+          if (m.flashlight?.modelMesh) m.flashlight.modelMesh.visible = false;
+          if (this.fuseManager?.fuseViewmodelGroup) this.fuseManager.fuseViewmodelGroup.visible = false;
+        }
+        if (this._monsterTarget) this._monsterTarget.isHidden = true;
+        if (this.doorPrompt) this.doorPrompt.classList.add('hidden');
+      },
+      onHideEnd: () => {
+        this._hiding = false;
+        if (this._flashlightWasOn) this.flashlight?.turnOn?.();
+        if (this._monsterTarget) this._monsterTarget.isHidden = false;
+      },
+    });
+    this.cupboards.load().then((n) => console.log(`[cupboards] placed ${n}`)).catch((e) => console.warn('Cupboards failed to load', e));
   }
 
   _initMonster() {
@@ -1047,6 +1080,7 @@ class NuclearOpacityGame {
   }
 
   restartGame() {
+    this.cupboards?.forceExit();
     if (this.deathScreen) this.deathScreen.classList.remove('active');
     const jumpscareOverlay = document.getElementById('jumpscare-overlay');
     if (jumpscareOverlay) jumpscareOverlay.classList.remove('active');
@@ -1124,6 +1158,19 @@ class NuclearOpacityGame {
 
     const playerPos = this.playerController.position;
 
+    // Hiding in a cupboard
+    if (this.cupboards) {
+      if (this.cupboards.state === 'hidden') {
+        if (this.doorPrompt) {
+          this.doorPrompt.classList.remove('hidden');
+          if (this.doorPromptKey) this.doorPromptKey.style.display = '';
+          if (this.doorPromptText) this.doorPromptText.textContent = 'LEAVE CUPBOARD';
+        }
+        return;
+      }
+      if (this.cupboards.isBusy) { this.doorPrompt?.classList.add('hidden'); return; }
+    }
+
     // 0. Check Fuse / Dropped Flashlight Proximity
     if (this.fuseManager) {
       const nearby = this.fuseManager.getNearbyInteractable(playerPos);
@@ -1139,6 +1186,16 @@ class NuclearOpacityGame {
         }
         return;
       }
+    }
+
+    // Hiding cupboard within reach?
+    if (this.cupboards?.getNearby(playerPos)) {
+      if (this.doorPrompt) {
+        this.doorPrompt.classList.remove('hidden');
+        if (this.doorPromptKey) this.doorPromptKey.style.display = '';
+        if (this.doorPromptText) this.doorPromptText.textContent = 'HIDE IN CUPBOARD';
+      }
+      return;
     }
 
     if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4 && !this.isInsideRoom2) {
@@ -1504,6 +1561,9 @@ class NuclearOpacityGame {
     if (this.isTransitioning || !this.playerController) return;
     const playerPos = this.playerController.position;
 
+    // Hiding in a cupboard: E leaves it (or is ignored while the doors swing)
+    if (this.cupboards && this.cupboards.state !== 'idle') { this.cupboards.interact(); return; }
+
     if (this.fuseManager) {
       const nearby = this.fuseManager.getNearbyInteractable(playerPos);
       if (nearby) {
@@ -1514,6 +1574,8 @@ class NuclearOpacityGame {
         return;
       }
     }
+
+    if (this.cupboards?.interact()) return;
 
     if (!this.isInsideSector5 && !this.isInsideReactor && !this.isInsideSector3 && !this.isInsideRoom4 && !this.isInsideRoom2) {
       if (this.dogCompanion) {
@@ -2168,7 +2230,8 @@ class NuclearOpacityGame {
       }
 
       // 4.7. Update Player Character Model & Animations (1st / 3rd person) + Sync 3D Flashlight World Beam
-      if (this.playerCharacterModel && this.playerController) {
+      this.cupboards?.update(delta);
+      if (this.playerCharacterModel && this.playerController && !this._hiding) {
         this.playerCharacterModel.update(
           delta,
           this.playerController.position,

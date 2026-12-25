@@ -32,6 +32,8 @@ test('pickNearestTarget ignores dead/indoor/out-of-range and picks the closest',
   assert.equal(pickNearestTarget(ts, { x: 0, z: 0 }).target.id, 'near');
   assert.equal(pickNearestTarget(ts, { x: 0, z: 0 }, 3), null);
   assert.equal(pickNearestTarget([], { x: 0, z: 0 }), null);
+  // a player hiding in a cupboard is not a valid target
+  assert.equal(pickNearestTarget([T('hid', 1, 0, { isHidden: true })], { x: 0, z: 0 }), null);
 });
 
 test('classifyNoise: ignore / investigate / hunt by distance', () => {

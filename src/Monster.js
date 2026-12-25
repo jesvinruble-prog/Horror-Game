@@ -77,7 +77,7 @@ export function chooseTurn(err, threshold = 0.9) {
 export function pickNearestTarget(targets, from, maxRange = Infinity) {
   let best = null; let bestD = maxRange;
   for (const t of targets) {
-    if (!t || !t.isOutdoors || t.isDead) continue;
+    if (!t || !t.isOutdoors || t.isDead || t.isHidden) continue;
     const d = Math.hypot(t.position.x - from.x, t.position.z - from.z);
     if (d <= bestD) { bestD = d; best = t; }
   }
@@ -502,7 +502,7 @@ export class Monster {
 
     // proximity / sight
     for (const t of targets) {
-      if (!t.isOutdoors || t.isDead) continue;
+      if (!t.isOutdoors || t.isDead || t.isHidden) continue;
       const d = Math.hypot(t.position.x - me.x, t.position.z - me.z);
       if (d <= this.cfg.senseRadius) { this._noticed(t, 'proximity'); return; }
       const range = this.cfg.sightRange * (t.isCrouched ? 0.55 : 1.0);

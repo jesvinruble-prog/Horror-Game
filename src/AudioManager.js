@@ -1014,4 +1014,33 @@ export class AudioManager {
       osc.connect(g); g.connect(this.masterGain); osc.start(now + off); osc.stop(now + off + 0.2);
     });
   }
+
+  /** Old wooden cupboard door: filtered noise sweep + low creak tone. */
+  playCupboardCreak() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+    const nb = this._createWhiteNoiseBuffer?.(0.5);
+    if (nb) {
+      const src = this.ctx.createBufferSource(); src.buffer = nb;
+      const bp = this.ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.Q.value = 6;
+      bp.frequency.setValueAtTime(380, now); bp.frequency.exponentialRampToValueAtTime(900, now + 0.45);
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0.0001, now);
+      g.gain.exponentialRampToValueAtTime(0.16, now + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.5);
+      src.connect(bp); bp.connect(g); g.connect(this.masterGain || this.ctx.destination); src.start(now); src.stop(now + 0.5);
+    }
+    const osc = this.ctx.createOscillator(); osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(95, now); osc.frequency.linearRampToValueAtTime(150, now + 0.4);
+    const og = this.ctx.createGain(); og.gain.setValueAtTime(0.0001, now); og.gain.exponentialRampToValueAtTime(0.05, now + 0.1); og.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+    osc.connect(og); og.connect(this.masterGain || this.ctx.destination); osc.start(now); osc.stop(now + 0.5);
+  }
+
+  /** Soft wooden thud when a cupboard door settles shut. */
+  playCupboardThud() {
+    if (!this.ctx || !this.isUnlocked) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator(); osc.type = 'sine';
+    osc.frequency.setValueAtTime(110, now); osc.frequency.exponentialRampToValueAtTime(48, now + 0.18);
+    const g = this.ctx.createGain(); g.gain.setValueAtTime(0.28, now); g.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+    osc.connect(g); g.connect(this.masterGain || this.ctx.destination); osc.start(now); osc.stop(now + 0.25);
+  }
 }
