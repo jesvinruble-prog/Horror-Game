@@ -21,6 +21,7 @@ import { PlayerCharacterModel } from './PlayerCharacterModel.js';
 import { isPointInTurbineLiveWireTrap } from './TurbineInterior.js';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
 import { lightFlicker } from './LightFlicker.js';
+import { AtmosphereFX } from './AtmosphereFX.js';
 import { STAGE, STAGE_INFO, computeStage, canDo, lockedReason } from './ObjectiveFlow.js';
 
 class NuclearOpacityGame {
@@ -109,6 +110,7 @@ class NuclearOpacityGame {
     // Initialize Frustum & Occlusion Culling System
     this.cullingSystem = new CullingSystem(this.camera);
     this.isMobileOrTablet = this.cullingSystem.isMobileOrTablet;
+    this._fxPending = true;
 
     // WebGL Renderer setup with mobile/tablet optimization
     this.renderer = new THREE.WebGLRenderer({
@@ -2152,6 +2154,13 @@ class NuclearOpacityGame {
       if (this.mapLoader) {
         this.mapLoader.update(delta, time);
       }
+
+      // 4.55. Atmosphere: cold grade, vignette, grain, floating dust
+      if (this._fxPending && this.renderer) {
+        this._fxPending = false;
+        try { this.atmosphereFX = new AtmosphereFX(this.scene, this.camera, this.canvas, { mobile: this.isMobileOrTablet }); } catch (e) { console.warn('AtmosphereFX disabled', e); }
+      }
+      this.atmosphereFX?.update(delta, time);
 
       // 4.6. Update Fuse Manager (glowing world fuses)
       if (this.fuseManager) {

@@ -48,3 +48,20 @@ export const FLICKER = {
   dipRate: 1.0,        // multiplier on how often dips happen
   roomLamp: { amplitude: 0.16, dipDepth: 0.30 },   // Room 2's single hanging work lamp is allowed to be moodier
 };
+
+/**
+ * Overall look: desaturated cold grade, vignette (chiaroscuro edges), film grain and floating dust in the air.
+ * Set enabled:false (or open the game with ?look=off) to get the plain render back.
+ */
+export const LOOK = {
+  enabled: true,
+  saturate: 0.78,      // 1 = full colour; lower = more washed-out cold/grey
+  contrast: 1.10,      // pushes darks darker / highlights harder
+  brightness: 1.0,
+  hueRotate: -4,       // degrees; slight shift towards cold blue-green
+  vignette: 0.50,      // edge darkness 0..1
+  grain: 0.07,         // film grain strength 0..0.2
+  dustCount: 260,      // floating particles in the air (halved on mobile)
+  dustRadius: 13,      // metres around the camera
+  dustOpacity: 0.30,
+};
