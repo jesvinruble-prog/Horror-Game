@@ -21,6 +21,7 @@ import { PlayerCharacterModel } from './PlayerCharacterModel.js';
 import { isPointInTurbineLiveWireTrap } from './TurbineInterior.js';
 import { INTERIOR_LIGHT } from './LightingConfig.js';
 import { lightFlicker } from './LightFlicker.js';
+import { STAGE, STAGE_INFO, computeStage, canDo, lockedReason } from './ObjectiveFlow.js';
 
 class NuclearOpacityGame {
   constructor() {
@@ -44,6 +45,9 @@ class NuclearOpacityGame {
     this._warmedExteriorVersion = -1;
     this._warmedDogGlb = false;
     this._fuseWarpIndex = -1;
+    this.objectiveStage = STAGE.FUSES;
+    this._truckDebugOverride = false;
+    this._objectiveHudKey = '';
     this._valveAudioCooldown = 0;
 
     // UI elements cache
@@ -1022,8 +1026,9 @@ class NuclearOpacityGame {
 
   toggleEscapeTruck() {
     if (!this.mapLoader) return;
-    const next = !this.mapLoader.exteriorProps?.escapeTruckUnlocked;
-    this.mapLoader.setEscapeTruckUnlocked(next);
+    const next = !this._truckDebugOverride;
+    this._truckDebugOverride = next;
+    this.mapLoader.setEscapeTruckUnlocked(next || this.objectiveStage >= STAGE.ESCAPE);
     const btn = document.getElementById('btn-evac-truck');
     if (btn) {
       btn.innerHTML = `ESCAPE TRUCK <span class="key">${next ? 'UNLOCKED' : 'LOCKED'}</span>`;
@@ -1069,11 +1074,51 @@ class NuclearOpacityGame {
   }
 
   /**
+   * Mission order (see ObjectiveFlow.js). Derives the current step from the real world state, drives the
+   * objective HUD, locks/unlocks the valves + truck, and tells interactions which actions are allowed right now.
+   */
+  _syncObjectives() {
+    const ml = this.mapLoader;
+    if (!ml) return;
+    const s5 = ml.sector5Interior, reactor = ml.reactorInterior, r4 = ml.room4Interior;
+    const state = {
+      fuses: s5?.insertedFuseCount ?? 0,
+      leverPulled: Boolean(s5?.wallLeverPulled),
+      valveA: Boolean(reactor?.valves?.A?.locked),
+      valveB: Boolean(reactor?.valves?.B?.locked),
+      masterPulled: Boolean(r4?.wallLeverPulled),
+    };
+    const stage = computeStage(state);
+    const changed = stage !== this.objectiveStage;
+    this.objectiveStage = stage;
+    const unlockTruck = stage >= STAGE.ESCAPE || this._truckDebugOverride;
+    if (ml.exteriorProps && ml.exteriorProps.escapeTruckUnlocked !== unlockTruck) ml.setEscapeTruckUnlocked(unlockTruck);
+
+    const info = STAGE_INFO[stage];
+    const text = info.hint(state);
+    const key = `${stage}|${text}`;
+    if (key !== this._objectiveHudKey) {
+      this._objectiveHudKey = key;
+      const hud = document.getElementById('objective-hud');
+      if (hud) {
+        hud.querySelector('.objective-step').textContent = `STEP ${stage + 1}/5 // ${info.title}`;
+        hud.querySelector('.objective-text').textContent = text;
+        if (changed) { hud.classList.remove('flash'); void hud.offsetWidth; hud.classList.add('flash'); }
+      }
+      if (changed) this.audioManager?.playBreakerPull?.();
+    }
+  }
+
+  /** True when the mission order allows this action right now. */
+  _can(action) { return canDo(action, this.objectiveStage); }
+
+  /**
    * Proximity detection for Sector 5 and Sector 02 Reactor exterior and interior doors.
    * Prompts user and auto-triggers on physical touch/collision.
    */
   _checkDoorProximity() {
     if (this.isTransitioning || !this.playerController) return;
+    this._syncObjectives();
 
     const playerPos = this.playerController.position;
 
@@ -1149,7 +1194,7 @@ class NuclearOpacityGame {
           if (this.doorPromptText) {
             this.doorPromptText.textContent = unlocked
               ? 'BOARD WHITE ESCAPE TRUCK'
-              : 'ESCAPE TRUCK LOCKED // RESTORE POWER & VENT FIRST';
+              : lockedReason('truck', this.objectiveStage);
           }
         }
         return;
@@ -1253,13 +1298,14 @@ class NuclearOpacityGame {
             }
           } else {
             this.doorPrompt.classList.remove('hidden');
+            const leverLocked = !s5.wallLeverPulled && !this._can('sector5Lever');
             if (this.doorPromptKey) {
-              this.doorPromptKey.style.display = s5.wallLeverPulled ? 'none' : '';
+              this.doorPromptKey.style.display = (s5.wallLeverPulled || leverLocked) ? 'none' : '';
             }
             if (this.doorPromptText) {
               this.doorPromptText.textContent = s5.wallLeverPulled
                 ? 'MAIN LEVER ENGAGED'
-                : 'PULL WALL LEVER DOWN';
+                : leverLocked ? lockedReason('sector5Lever', this.objectiveStage) : 'PULL WALL LEVER DOWN';
             }
           }
         }
@@ -1328,12 +1374,14 @@ class NuclearOpacityGame {
       const nearbyValve = reactor?.getNearbyValve(playerPos);
       if (nearbyValve) {
         const v = reactor.valves[nearbyValve];
+        const valvesLocked = !v.locked && !this._can('valves');
         if (this.doorPrompt) {
           this.doorPrompt.classList.remove('hidden');
-          if (this.doorPromptKey) this.doorPromptKey.style.display = v.locked ? 'none' : '';
+          if (this.doorPromptKey) this.doorPromptKey.style.display = (v.locked || valvesLocked) ? 'none' : '';
           if (this.doorPromptText) {
             this.doorPromptText.textContent = v.locked
               ? `VALVE ${nearbyValve} VENTED`
+              : valvesLocked ? lockedReason('valves', this.objectiveStage)
               : `HOLD TO VENT VALVE ${nearbyValve} (${Math.round(v.progress * 100)}%)`;
           }
         }
@@ -1393,13 +1441,14 @@ class NuclearOpacityGame {
             this.doorPrompt.classList.add('hidden');
           } else {
             this.doorPrompt.classList.remove('hidden');
+            const masterLocked = !r4.wallLeverPulled && !this._can('masterSwitch');
             if (this.doorPromptKey) {
-              this.doorPromptKey.style.display = r4.wallLeverPulled ? 'none' : '';
+              this.doorPromptKey.style.display = (r4.wallLeverPulled || masterLocked) ? 'none' : '';
             }
             if (this.doorPromptText) {
               this.doorPromptText.textContent = r4.wallLeverPulled
-                ? 'MAIN LEVER ENGAGED'
-                : 'PULL WALL LEVER DOWN';
+                ? 'MASTER SWITCH ENGAGED // GET TO THE TRUCK'
+                : masterLocked ? lockedReason('masterSwitch', this.objectiveStage) : 'THROW MASTER SWITCH';
             }
           }
         }
@@ -1505,7 +1554,7 @@ class NuclearOpacityGame {
           if (this.doorPromptText) this.doorPromptText.textContent = 'EVACUATION READY // ENGINE RUNNING';
         } else {
           if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
-          if (this.doorPromptText) this.doorPromptText.textContent = 'ESCAPE TRUCK LOCKED // RESTORE POWER & VENT FIRST';
+          if (this.doorPromptText) this.doorPromptText.textContent = lockedReason('truck', this.objectiveStage);
         }
         return;
       }
@@ -1561,6 +1610,10 @@ class NuclearOpacityGame {
         return;
       }
       if (s5 && !s5.wallLeverPulled && s5.isNearWallLever(playerPos)) {
+        if (!this._can('sector5Lever')) {
+          if (this.doorPromptText) this.doorPromptText.textContent = lockedReason('sector5Lever', this.objectiveStage);
+          return;
+        }
         if (s5.triggerWallLever()) {
           this.audioManager.playBreakerPull();
           if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
@@ -1584,7 +1637,7 @@ class NuclearOpacityGame {
       const reactor = this.mapLoader.reactorInterior;
       const nearbyValve = reactor?.getNearbyValve(playerPos);
       if (nearbyValve) {
-        if (!reactor.valves[nearbyValve]?.locked) {
+        if (!reactor.valves[nearbyValve]?.locked && this._can('valves')) {
           this.audioManager?.playValveTurn?.();
         }
         return;
@@ -1603,6 +1656,10 @@ class NuclearOpacityGame {
     } else if (this.isInsideRoom4) {
       const r4 = this.mapLoader.room4Interior;
       if (r4 && !r4.wallLeverPulled && r4.isNearWallLever(playerPos)) {
+        if (!this._can('masterSwitch')) {
+          if (this.doorPromptText) this.doorPromptText.textContent = lockedReason('masterSwitch', this.objectiveStage);
+          return;
+        }
         if (r4.triggerWallLever()) {
           this.audioManager.playBreakerPull();
           if (this.doorPromptKey) this.doorPromptKey.style.display = 'none';
@@ -2071,7 +2128,7 @@ class NuclearOpacityGame {
           const holdingE = Boolean(this.playerController.keys?.interact);
           this._valveAudioCooldown = Math.max(0, (this._valveAudioCooldown || 0) - delta);
           for (const id of ['A', 'B']) {
-            if (id === nearbyValve && holdingE && !reactor.valves[id].locked) {
+            if (id === nearbyValve && holdingE && !reactor.valves[id].locked && this._can('valves')) {
               const prevLocked = reactor.valves[id].locked;
               const res = reactor.setValveHoldState(id, true, delta);
               if (this._valveAudioCooldown <= 0 || (!prevLocked && res?.locked)) {
