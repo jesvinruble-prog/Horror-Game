@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { ROOM4_CONFIG, isPointInRoom4Crater } from './Room4Interior.js';
 import { ROOM2_CONFIG, isPointInRoom2Water, getRoom2NoiseRadius } from './Room2Interior.js';
 import { isPointInTurbineFloodZone } from './TurbineInterior.js';
+import { surfaceFromName } from './Footsteps.js';
 import { isPointOnExteriorGravel, getExteriorFootstepNoiseRadius } from './ExteriorProps.js';
 
 export class PlayerController {
@@ -110,6 +111,21 @@ export class PlayerController {
     document.addEventListener('pointerlockchange', () => {
       this.isLocked = document.pointerLockElement === this.domElement;
     });
+  }
+
+  /** Surface type under the player from the ground mesh's material / mesh name ('grass' | 'gravel' | null). */
+  _groundSurface() {
+    const m = this.lastGroundMesh;
+    if (!m) return null;
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    return surfaceFromName(`${mats.map((x) => x && x.name).join(' ')} ${m.name || ''}`);
+  }
+
+  _playStep(surface, isSprinting, interior, isCatwalk) {
+    const a = this.audioManager;
+    if (typeof a.playSurfaceStep === 'function') a.playSurfaceStep(surface, isSprinting, this.isCrouched, interior);
+    else if (surface === 'gravel' && typeof a.playGravelFootstep === 'function') a.playGravelFootstep(isSprinting, this.isCrouched);
+    else a.playFootstep(isSprinting, isCatwalk);
   }
 
   _onKeyDown(e) {
@@ -484,13 +500,13 @@ export class PlayerController {
             this.mapLoader.turbineInterior.spawnFootstepRipple(this.position.x, this.position.z);
           }
         } else if (gravelInfo.onGravel) {
-          if (typeof this.audioManager.playGravelFootstep === 'function') {
-            this.audioManager.playGravelFootstep(isSprinting, this.isCrouched);
-          } else {
-            this.audioManager.playFootstep(isSprinting, false);
-          }
+          this._playStep('gravel', isSprinting, false, isCatwalk);
+        } else if (isExterior && this._groundSurface() === 'grass') {
+          this._playStep('grass', isSprinting, false, isCatwalk);
+        } else if (isExterior && this._groundSurface() === 'gravel') {
+          this._playStep('gravel', isSprinting, false, isCatwalk);
         } else {
-          this.audioManager.playFootstep(isSprinting, isCatwalk);
+          this._playStep(isCatwalk ? 'metal' : 'concrete', isSprinting, !isExterior, isCatwalk);
         }
 
         const noiseRadius = isExterior

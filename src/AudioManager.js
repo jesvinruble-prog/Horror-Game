@@ -1,3 +1,4 @@
+import { getStepProfile, renderStep, loadFootstepSamples, getSampleStepPlan, playSampleStep, makeRoomImpulse } from './Footsteps.js';
 /**
  * NUCLEAR OPACITY - 100% Synthetic Web Audio Sound Engine
  * Zero external audio files. Pure procedural DSP synthesis.
@@ -57,6 +58,21 @@ export class AudioManager {
     }
 
     this.isUnlocked = true;
+    this._initFootstepSamples();
+  }
+
+  /** Loads the recorded (CC0) footsteps once; until they are decoded the synthesised steps are used. */
+  _initFootstepSamples() {
+    if (this._stepBankPromise || !this.ctx) return;
+    try {
+      this._stepReverb = this.ctx.createConvolver();
+      this._stepReverb.buffer = makeRoomImpulse(this.ctx);
+      const rg = this.ctx.createGain(); rg.gain.value = 0.9;
+      this._stepReverb.connect(rg); rg.connect(this.masterGain);
+    } catch { this._stepReverb = null; }
+    this._stepBankPromise = loadFootstepSamples(this.ctx)
+      .then((bank) => { this._stepBank = bank; })
+      .catch((e) => console.warn('Footstep samples failed to load, using synthesised steps', e));
   }
 
   /**
@@ -134,6 +150,29 @@ export class AudioManager {
     noiseSource.start(now);
     noiseSource.stop(now + burstDuration);
     return true;
+  }
+
+  /**
+   * 2-new. Layered procedural footstep (see Footsteps.js): attack + body + surface (+ room) layers, speed-aware
+   * (walk / run / crouch), randomised pitch & level, alternating stereo side.
+   * @param {'concrete'|'metal'|'grass'|'gravel'} surface
+   */
+  playSurfaceStep(surface = 'concrete', isSprinting = false, isCrouched = false, interior = false) {
+    if (!this.ctx || !this.isUnlocked) return;
+    let style = this._stepStyle;
+    if (!style) {
+      try { style = new URLSearchParams(window.location.search).get('steps') || 'recorded'; } catch { style = 'boots'; }
+      this._stepStyle = style;
+    }
+    this._foot = -(this._foot || 1);
+    if (this._stepBank && style !== 'synth') {
+      this._lastVariant = this._lastVariant || {};
+      const plan = getSampleStepPlan(surface, { sprint: isSprinting, crouch: isCrouched, interior, last: this._lastVariant[surface] });
+      this._lastVariant[surface] = plan.variant;
+      if (playSampleStep(this.ctx, this.masterGain, this._stepReverb, this._stepBank, plan, this.ctx.currentTime + 0.001, this._foot)) return;
+    }
+    const profile = getStepProfile(surface, { sprint: isSprinting, crouch: isCrouched, interior, style });
+    renderStep(this.ctx, this.masterGain, profile, this.ctx.currentTime + 0.001, this._foot);
   }
 
   /**

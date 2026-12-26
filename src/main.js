@@ -23,7 +23,11 @@ import { INTERIOR_LIGHT } from './LightingConfig.js';
 import { lightFlicker } from './LightFlicker.js';
 import { AtmosphereFX } from './AtmosphereFX.js';
 import { CupboardManager } from './Cupboard.js';
+
+/** Above this reading the Geiger counter stops clicking (the readout keeps updating). */
+const GEIGER_CLICK_MAX_CPM = 200;
 import { buildSector5Corner } from './Sector5Corner.js';
+import { GrassField } from './GrassField.js';
 import { STAGE, STAGE_INFO, computeStage, canDo, lockedReason } from './ObjectiveFlow.js';
 
 class NuclearOpacityGame {
@@ -2095,7 +2099,7 @@ class NuclearOpacityGame {
           isHighRad = cpm > 45;
 
           // Realistic random Geiger ticks based on proximity
-          if (Math.random() < intensity * 0.40) {
+          if (cpm <= GEIGER_CLICK_MAX_CPM && Math.random() < intensity * 0.40) {
             this.audioManager.playGeigerClick(radDist);
           }
         }
@@ -2110,7 +2114,7 @@ class NuclearOpacityGame {
           cpm = 65 + Math.floor(intensity * 380 + Math.random() * 25);
           barPct = Math.min(100, Math.round(18 + intensity * 78));
           isHighRad = true;
-          if (Math.random() < (0.15 + intensity * 0.45) * (1 - steamMask * 0.85)) {
+          if (cpm <= GEIGER_CLICK_MAX_CPM && Math.random() < (0.15 + intensity * 0.45) * (1 - steamMask * 0.85)) {
             this.audioManager.playGeigerClick(minDist);
           }
         } else {
@@ -2126,7 +2130,7 @@ class NuclearOpacityGame {
         cpm = 90 + Math.floor(intensity * 780 + Math.random() * 32);
         barPct = Math.min(100, Math.round(22 + intensity * 76));
         isHighRad = cpm > 120;
-        if (intensity > 0.15 && Math.random() < 0.12 + intensity * 0.50) {
+        if (cpm <= GEIGER_CLICK_MAX_CPM && intensity > 0.15 && Math.random() < 0.12 + intensity * 0.50) {
           this.audioManager.playGeigerClick(craterDist);
         }
       } else if (this.isInsideRoom2) {
@@ -2142,7 +2146,7 @@ class NuclearOpacityGame {
           cpm += fuseBoost;
           barPct = Math.min(100, barPct + Math.round(fuseBoost * 0.1));
           if (fuseBoost > 150) isHighRad = true;
-          if (Math.random() < 0.35) {
+          if (cpm <= GEIGER_CLICK_MAX_CPM && Math.random() < 0.35) {
             this.audioManager.playGeigerClick(2.0);
           }
         }
@@ -2233,6 +2237,21 @@ class NuclearOpacityGame {
         try { this.atmosphereFX = new AtmosphereFX(this.scene, this.camera, this.canvas, { mobile: this.isMobileOrTablet }); } catch (e) { console.warn('AtmosphereFX disabled', e); }
       }
       this.atmosphereFX?.update(delta, time);
+      // Exterior grass: built once the map's colliders exist (skipped with ?grass=off)
+      if (!this.grass && !this._grassTried && this.mapLoader?.isLoaded && !this.mapLoader.usingFallback) {
+        this._grassTried = true;
+        try {
+          if (new URLSearchParams(window.location.search).get('grass') !== 'off') {
+            this.grass = new GrassField(this.scene, this.mapLoader.colliders, { mobile: this.isMobileOrTablet });
+            console.log('[grass]', this.grass.stats);
+          }
+        } catch (e) { console.warn('Grass disabled', e); }
+      }
+      if (this.grass) {
+        const outdoors = !(this.isInsideSector5 || this.isInsideReactor || this.isInsideSector3 || this.isInsideRoom4 || this.isInsideRoom2);
+        this.grass.setVisible(outdoors);
+        if (outdoors) this.grass.update(time, this.playerController?.position);
+      }
 
       // 4.6. Update Fuse Manager (glowing world fuses)
       if (this.fuseManager) {
