@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getStepProfile, getSampleStepPlan, surfaceFromName, SAMPLE_FILES, SURFACES } from './Footsteps.js';
-import { ExclusionGrid, deadness, valueNoise, makeRng, makeTuftGeometry } from './GrassField.js';
+import { ExclusionGrid, deadness, valueNoise, makeRng, makeTuftGeometry, isLowEndDevice, wantsSway } from './GrassField.js';
 
 const fixed = (v) => () => v;
 
@@ -66,4 +66,19 @@ test('grass tuft geometry has blades with a tapering tip', () => {
   const g = makeTuftGeometry({ blades: 7 });
   assert.equal(g.attributes.position.count, 7 * 8);
   assert.equal(g.index.count, 7 * 3 * 6);
+});
+
+test('low-end detection: phones / weak devices lose the wind sway, desktops keep it, URL overrides win', () => {
+  const desktop = { navigator: { userAgent: 'Mozilla/5.0 (X11; Linux x86_64)', hardwareConcurrency: 12, deviceMemory: 16 }, search: '' };
+  const phone = { navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Mobile', hardwareConcurrency: 6 }, search: '' };
+  const weakPc = { navigator: { userAgent: 'Mozilla/5.0 (Windows NT 10.0)', hardwareConcurrency: 4 }, search: '' };
+  assert.equal(isLowEndDevice(desktop), false);
+  assert.equal(isLowEndDevice(phone), true);
+  assert.equal(isLowEndDevice(weakPc), true);
+  assert.equal(isLowEndDevice({ ...phone, search: '?quality=high' }), false);
+  assert.equal(isLowEndDevice({ ...desktop, search: '?quality=low' }), true);
+  assert.equal(wantsSway(true, ''), false);
+  assert.equal(wantsSway(false, ''), true);
+  assert.equal(wantsSway(true, '?sway=on'), true);
+  assert.equal(wantsSway(false, '?sway=off'), false);
 });

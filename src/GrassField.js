@@ -14,16 +14,42 @@ import * as THREE from 'three';
 export const GRASS_CONFIG = {
   cell: 16,
   seed: 1337,
-  nearDensity: 4.6,        // tufts per m^2 (halved on mobile)
+  nearDensity: 4.6,        // tufts per m^2 (halved on low-end devices)
   farDensity: 0.5,
   weedDensity: 0.10,
   nearFade: [20, 33],      // metres: start shrinking / fully gone
-  farFade: [44, 80],
+  midDensity: 1.4,
+  midFade: [34, 60],
+  midFadeIn: [18, 30],
+  farFadeIn: [40, 56],
+  farFade: [60, 95],
   weedFade: [30, 55],
   rasterRes: 0.5,
   blockMargin: 0.35,
   bounds: { minX: -82, maxX: 80, minZ: -132, maxZ: 130 },
 };
+
+/**
+ * Low-end / thermally limited devices (phones, tablets, <=4 cores, <=4 GB): no wind sway, half density, no mid layer.
+ * `?quality=high|low` and `?sway=on|off` override the detection. `env` is injectable for tests.
+ */
+export function isLowEndDevice(env = {}) {
+  const nav = env.navigator ?? (typeof navigator !== 'undefined' ? navigator : {});
+  const search = env.search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  const q = new URLSearchParams(search).get('quality');
+  if (q === 'high') return false;
+  if (q === 'low') return true;
+  const mobileUA = /Android|iPhone|iPad|iPod|Mobile|Tablet/i.test(nav.userAgent || '');
+  const cores = nav.hardwareConcurrency, mem = nav.deviceMemory;
+  const weak = (typeof cores === 'number' && cores <= 4) || (typeof mem === 'number' && mem <= 4);
+  return !!(env.mobile || mobileUA || weak);
+}
+export function wantsSway(lowEnd, search = (typeof window !== 'undefined' ? window.location.search : '')) {
+  const q = new URLSearchParams(search).get('sway');
+  if (q === 'on') return true;
+  if (q === 'off') return false;
+  return !lowEnd;
+}
 
 export function makeRng(seed) {
   let s = seed >>> 0;
@@ -128,15 +154,17 @@ export function makeWeedGeometry(seed = 11) {
   return g;
 }
 
-function makeMaterial(uniforms, fade, { weed = false } = {}) {
+function makeMaterial(uniforms, fade, { weed = false, fadeIn = null } = {}) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 0.92, metalness: 0, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = uniforms.uTime; sh.uniforms.uPlayer = uniforms.uPlayer;
     sh.uniforms.uFade = { value: new THREE.Vector2(fade[0], fade[1]) };
+    sh.uniforms.uFadeIn = { value: new THREE.Vector2(fadeIn ? fadeIn[0] : 0, fadeIn ? fadeIn[1] : 0) };
+    sh.uniforms.uSway = uniforms.uSway;
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', `#include <common>
         attribute vec3 iOffset; attribute vec4 iData; attribute float aH; attribute float aPhase;
-        uniform float uTime; uniform vec3 uPlayer; uniform vec2 uFade;
+        uniform float uTime; uniform vec3 uPlayer; uniform vec2 uFade; uniform vec2 uFadeIn; uniform float uSway;
         varying float vH; varying float vDead; varying float vTint;`)
       .replace('#include <beginnormal_vertex>', 'vec3 objectNormal = vec3(0.0, 1.0, 0.0);')
       .replace('#include <begin_vertex>', `
@@ -145,12 +173,13 @@ function makeMaterial(uniforms, fade, { weed = false } = {}) {
         vec3 wp = iOffset;
         float dist = length(wp.xz - uPlayer.xz);
         float sc = iData.y * (1.0 - smoothstep(uFade.x, uFade.y, dist));
+        if (uFadeIn.y > 0.0) sc *= smoothstep(uFadeIn.x, uFadeIn.y, dist);
         p *= sc;
         float h2 = aH * aH;
         float gust = sin(uTime * 0.45 + wp.x * 0.05 + wp.z * 0.04) * 0.5 + 0.5;
         float sway = sin(uTime * 1.5 + wp.x * 0.35 + wp.z * 0.27 + aPhase) * 0.6 + sin(uTime * 3.1 + wp.x * 0.8 + aPhase * 2.0) * 0.2;
-        p.x += sway * h2 * (0.05 + 0.09 * gust) * sc;
-        p.z += cos(uTime * 1.2 + wp.z * 0.3 + aPhase) * h2 * 0.05 * sc;
+        p.x += uSway * sway * h2 * (0.05 + 0.09 * gust) * sc;
+        p.z += uSway * cos(uTime * 1.2 + wp.z * 0.3 + aPhase) * h2 * 0.05 * sc;
         vec2 away = wp.xz - uPlayer.xz; float d = length(away);
         float push = smoothstep(1.5, 0.0, d);
         p.xz += (away / max(d, 0.001)) * push * h2 * 0.6 * sc;
@@ -165,34 +194,43 @@ function makeMaterial(uniforms, fade, { weed = false } = {}) {
         vec3 gTip  = mix(mix(vec3(0.19, 0.31, 0.105), vec3(0.50, 0.43, 0.21), dA), vec3(${weed ? '0.30, 0.22, 0.12' : '0.33, 0.24, 0.13'}), dB);
         diffuseColor.rgb = mix(gBase, gTip, smoothstep(0.0, 1.0, vH)) * (0.80 + 0.40 * vTint);`);
   };
-  mat.customProgramCacheKey = () => (weed ? 'grass-weed' : 'grass-tuft');
+  mat.customProgramCacheKey = () => (weed ? 'grass-weed' : 'grass-tuft') + (fadeIn ? '-in' : '');
   return mat;
 }
 
-/** Builds the exclusion grid from the map: buildings/props block, flat paving (sand/gravel/concrete) is rasterised. */
+/**
+ * Builds the exclusion grid from the map's real geometry (not bounding boxes):
+ *  - walkable paving (sand / gravel / concrete / road ...) : its up-facing triangles are rasterised, so paths and
+ *    sandy areas stay bare — only the green ground gets grass
+ *  - everything else near ground level (trunks, bushes, walls, machines, fences): every triangle that touches the
+ *    0..1.3 m band above the ground is projected onto the grid; high canopies / roofs do not block the grass below.
+ */
 export function buildExclusionGrid(colliders, cfg = GRASS_CONFIG) {
   const grid = new ExclusionGrid(cfg.bounds, cfg.rasterRes);
-  const box = new THREE.Box3(), size = new THREE.Vector3(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3();
-  const e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const box = new THREE.Box3(), A = new THREE.Vector3(), B = new THREE.Vector3(), C = new THREE.Vector3(), e1 = new THREE.Vector3(), e2 = new THREE.Vector3();
+  const GROUND = 6.36;
   for (const m of colliders) {
     if (!m.isMesh || !m.geometry) continue;
     const mats = Array.isArray(m.material) ? m.material : [m.material];
     const name = `${mats.map((x) => x && x.name).join(' ')} ${m.name}`.toLowerCase();
     if (/grass|herbe|pelouse|earth|dirt|soil|terre/.test(name)) continue;
-    m.updateWorldMatrix(true, false); box.setFromObject(m); box.getSize(size);
+    m.updateWorldMatrix(true, false); box.setFromObject(m);
     if (!isFinite(box.min.x) || box.max.x < cfg.bounds.minX || box.min.x > cfg.bounds.maxX || box.max.z < cfg.bounds.minZ || box.min.z > cfg.bounds.maxZ) continue;
-    if (box.max.y < 5.5 || box.min.y > 12) continue;
-    if (size.x * size.z > 2500 && size.y < 1) continue;                       // huge flat ground slab
-    const flat = box.max.y < 7.1 && size.y < 0.7;
-    if (!flat) { if (box.max.y > 6.55) grid.blockRect(box.min.x, box.min.z, box.max.x, box.max.z, cfg.blockMargin); continue; }
-    // flat paving: rasterise its up-facing triangles so grass does not poke through paths / slabs
+    if (box.max.y < GROUND - 0.6 || box.min.y > GROUND + 1.3) continue;
+    const isPaving = /sand|sable|gravel|gravier|concrete|beton|asphalt|road|path|pave|tile/.test(name);
     const pos = m.geometry.attributes.position, idx = m.geometry.index; const n = (idx ? idx.count : pos.count) / 3;
     for (let i = 0; i < n; i++) {
       const a = idx ? idx.getX(i * 3) : i * 3, b = idx ? idx.getX(i * 3 + 1) : i * 3 + 1, c = idx ? idx.getX(i * 3 + 2) : i * 3 + 2;
       A.fromBufferAttribute(pos, a).applyMatrix4(m.matrixWorld); B.fromBufferAttribute(pos, b).applyMatrix4(m.matrixWorld); C.fromBufferAttribute(pos, c).applyMatrix4(m.matrixWorld);
-      e1.subVectors(B, A); e2.subVectors(C, A); e1.cross(e2);
-      if (e1.y / (e1.length() || 1) < 0.5) continue;
-      grid.blockTriangle(A.x, A.z, B.x, B.z, C.x, C.z, 0.25);
+      const minY = Math.min(A.y, B.y, C.y), maxY = Math.max(A.y, B.y, C.y);
+      if (maxY < GROUND - 0.05 || minY > GROUND + 1.3) continue;
+      if (isPaving) {
+        e1.subVectors(B, A); e2.subVectors(C, A); e1.cross(e2);
+        if (e1.y / (e1.length() || 1) < 0.5 || minY > GROUND + 0.9) continue;       // only the walkable top surface
+        grid.blockTriangle(A.x, A.z, B.x, B.z, C.x, C.z, 0.3);
+      } else if (maxY > GROUND + 0.06) {                                           // sticks up out of the ground
+        grid.blockTriangle(A.x, A.z, B.x, B.z, C.x, C.z, cfg.blockMargin);
+      }
     }
   }
   return grid;
@@ -206,11 +244,12 @@ export class GrassField {
    */
   constructor(scene, colliders, opts = {}) {
     this.scene = scene; this.cfg = { ...GRASS_CONFIG, ...(opts.cfg || {}) };
-    this.mobile = !!opts.mobile;
-    this.uniforms = { uTime: { value: 0 }, uPlayer: { value: new THREE.Vector3(1e4, 0, 1e4) } };
+    this.lowEnd = opts.lowEnd ?? isLowEndDevice({ mobile: opts.mobile });
+    this.sway = opts.sway ?? wantsSway(this.lowEnd);
+    this.uniforms = { uTime: { value: 0 }, uPlayer: { value: new THREE.Vector3(1e4, 0, 1e4) }, uSway: { value: this.sway ? 1 : 0 } };
     this.group = new THREE.Group(); this.group.name = 'GrassField';
     this.cells = [];
-    this.stats = { tufts: 0, far: 0, weeds: 0, cells: 0 };
+    this.stats = { tufts: 0, mid: 0, far: 0, weeds: 0, cells: 0, lowEnd: this.lowEnd, sway: this.sway };
     this._build(colliders);
     scene.add(this.group);
   }
@@ -239,10 +278,11 @@ export class GrassField {
     const tris = this._grassTriangles(colliders);
     if (!tris.length) { console.warn('[grass] no grass triangles found'); return; }
     const grid = buildExclusionGrid(colliders, cfg);
-    const mob = this.mobile ? 0.5 : 1;
+    const mob = this.lowEnd ? 0.5 : 1;
     const layers = [
       { key: 'near', density: cfg.nearDensity * mob, fade: cfg.nearFade, geo: makeTuftGeometry({ blades: 7, height: 0.40, radius: 0.1, lean: 0.2, seed: 7 }), scale: [0.75, 1.3], weed: false },
-      { key: 'far', density: cfg.farDensity * mob, fade: cfg.farFade, geo: makeTuftGeometry({ blades: 9, height: 0.85, width: 0.05, radius: 0.22, lean: 0.4, seed: 21 }), scale: [0.8, 1.35], weed: false },
+      ...(this.lowEnd ? [] : [{ key: 'mid', density: cfg.midDensity, fade: cfg.midFade, fadeIn: cfg.midFadeIn, geo: makeTuftGeometry({ blades: 5, height: 0.52, width: 0.04, radius: 0.14, lean: 0.26, seed: 14 }), scale: [0.8, 1.3], weed: false }]),
+      { key: 'far', density: cfg.farDensity * mob, fade: cfg.farFade, fadeIn: cfg.farFadeIn, geo: makeTuftGeometry({ blades: 9, height: 0.85, width: 0.05, radius: 0.22, lean: 0.4, seed: 21 }), scale: [0.8, 1.35], weed: false },
       { key: 'weed', density: cfg.weedDensity * mob, fade: cfg.weedFade, geo: makeWeedGeometry(), scale: [0.8, 1.3], weed: true },
     ];
     for (const L of layers) {
@@ -262,7 +302,7 @@ export class GrassField {
           b.push(x, y - 0.02, z, rng() * Math.PI * 2, L.scale[0] + rng() * (L.scale[1] - L.scale[0]) * (1 - dd * 0.25), rng(), dd);
         }
       }
-      const mat = makeMaterial(this.uniforms, L.fade, { weed: L.weed });
+      const mat = makeMaterial(this.uniforms, L.fade, { weed: L.weed, fadeIn: L.fadeIn });
       for (const [key, arr] of buckets) {
         const count = arr.length / 7; const off = new Float32Array(count * 3), data = new Float32Array(count * 4);
         for (let i = 0; i < count; i++) { off[i * 3] = arr[i * 7]; off[i * 3 + 1] = arr[i * 7 + 1]; off[i * 3 + 2] = arr[i * 7 + 2]; data[i * 4] = arr[i * 7 + 3]; data[i * 4 + 1] = arr[i * 7 + 4]; data[i * 4 + 2] = arr[i * 7 + 5]; data[i * 4 + 3] = arr[i * 7 + 6]; }
@@ -276,14 +316,14 @@ export class GrassField {
         mesh.name = `Grass_${L.key}_${key}`;
         this.group.add(mesh);
         this.cells.push({ mesh, cx: mx, cz: mz, reach: L.fade[1] + cfg.cell * 0.75 });
-        this.stats[L.key === 'near' ? 'tufts' : L.key === 'far' ? 'far' : 'weeds'] += count;
+        this.stats[L.key === 'near' ? 'tufts' : L.key === 'weed' ? 'weeds' : L.key] += count;
       }
     }
     this.stats.cells = this.cells.length;
   }
 
   update(time, playerPos) {
-    this.uniforms.uTime.value = time;
+    if (this.sway) this.uniforms.uTime.value = time;
     if (playerPos) this.uniforms.uPlayer.value.set(playerPos.x, playerPos.y, playerPos.z);
     const px = playerPos ? playerPos.x : 0, pz = playerPos ? playerPos.z : 0;
     for (const c of this.cells) c.mesh.visible = Math.hypot(c.cx - px, c.cz - pz) < c.reach;
