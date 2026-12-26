@@ -23,6 +23,7 @@ import { INTERIOR_LIGHT } from './LightingConfig.js';
 import { lightFlicker } from './LightFlicker.js';
 import { AtmosphereFX } from './AtmosphereFX.js';
 import { CupboardManager } from './Cupboard.js';
+import { buildSector5Corner } from './Sector5Corner.js';
 import { STAGE, STAGE_INFO, computeStage, canDo, lockedReason } from './ObjectiveFlow.js';
 
 class NuclearOpacityGame {
@@ -401,6 +402,10 @@ class NuclearOpacityGame {
       audioManager: this.audioManager,
       onHideStart: () => {
         this._hiding = true;
+        // the body is only shown in first person as a pair of arms; leave third person for the duration
+        const pcm = this.playerCharacterModel;
+        this._viewBeforeHide = pcm?.viewMode || 'first';
+        if (pcm && pcm.viewMode !== 'first') pcm.toggleViewMode('first');
         this._flashlightWasOn = Boolean(this.flashlight?.isOn);
         this.flashlight?.turnOff?.();
         const m = this.playerCharacterModel;
@@ -416,11 +421,16 @@ class NuclearOpacityGame {
       },
       onHideEnd: () => {
         this._hiding = false;
+        if (this._viewBeforeHide && this._viewBeforeHide !== 'first' && this.playerCharacterModel) this.playerCharacterModel.toggleViewMode(this._viewBeforeHide);
+        this._viewBeforeHide = null;
         if (this._flashlightWasOn) this.flashlight?.turnOn?.();
         if (this._monsterTarget) this._monsterTarget.isHidden = false;
       },
     });
-    this.cupboards.load().then((n) => console.log(`[cupboards] placed ${n}`)).catch((e) => console.warn('Cupboards failed to load', e));
+    this.cupboards.load().then((n) => {
+      console.log(`[cupboards] placed ${n}`);
+      try { if (this.mapLoader.sector5Interior?.group) buildSector5Corner(this.mapLoader.sector5Interior.group, this.mapLoader.colliders); } catch (e) { console.warn('Sector 5 corner dressing failed', e); }
+    }).catch((e) => console.warn('Cupboards failed to load', e));
   }
 
   _initMonster() {
@@ -1562,7 +1572,7 @@ class NuclearOpacityGame {
     const playerPos = this.playerController.position;
 
     // Hiding in a cupboard: E leaves it (or is ignored while the doors swing)
-    if (this.cupboards && this.cupboards.state !== 'idle') { this.cupboards.interact(); return; }
+    if (this.cupboards && (this.cupboards.isBusy || this.cupboards.state === 'hidden')) { this.cupboards.interact(); return; }
 
     if (this.fuseManager) {
       const nearby = this.fuseManager.getNearbyInteractable(playerPos);
